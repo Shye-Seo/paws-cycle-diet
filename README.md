@@ -6,6 +6,16 @@
 - 저장소: https://github.com/Shye-Seo/paws-cycle-diet
 - 화면 기준: iPhone 16 Pro `393 × 852`, 세로 스크롤 · 하단 탭 5개
 
+<p align="center">
+  <img src="docs/preview-home.jpg" width="230" alt="홈 화면" />
+  <img src="docs/preview-workout.jpg" width="230" alt="운동 루틴" />
+  <img src="docs/preview-book.jpg" width="230" alt="50종 도감" />
+</p>
+<p align="center">
+  <img src="docs/preview-cycle.jpg" width="230" alt="생리주기 달력" />
+  <img src="docs/preview-photo.jpg" width="230" alt="사진 칼로리 분석" />
+</p>
+
 ## 무엇을 할 수 있나요
 
 ### 1. 같이 자라는 도트펫 50종
