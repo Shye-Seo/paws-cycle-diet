@@ -1,9 +1,12 @@
-/* PAWS · 상태 저장 · 주기 계산 · 펫 성장 · 루틴 필터 · Gemini 분석 */
+/* 포미빗 · 상태 저장 · 주기 계산 · 펫 성장 · 작위·코인 · 서식지 상점 · 루틴 필터 · Gemini 분석 */
 (function () {
   'use strict';
 
-  const KEY = 'paws.v1';
+  const KEY = 'paws.v1'; /* 이전 버전과 같은 저장 키를 써서 기록을 그대로 이어받습니다 */
+  const CFG = window.APP_CONFIG || {};
+  const COIN = CFG.coin || { food: 6, water: 2, weight: 5, condition: 8, workout: 10, cycle: 15, stage: 50, graduate: 200 };
   const LEVEL_EXP = [0, 40, 110, 210, 330, 470, 630, 820, 1040, 1290];
+  const STAGE_NAMES = ['아기', '성장기', '완성체'];
 
   const PHASES = {
     menstrual: {
@@ -38,18 +41,24 @@
 
   function pad(n) { return String(n).padStart(2, '0'); }
   function iso(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-  function parseISO(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }
+  function parseISO(s) { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, (m || 1) - 1, d || 1); }
   function todayISO() { return iso(new Date()); }
   function addDays(s, n) { const d = parseISO(s); d.setDate(d.getDate() + n); return iso(d); }
   function daysBetween(a, b) {
     const A = parseISO(a), B = parseISO(b);
     return Math.round((Date.UTC(B.getFullYear(), B.getMonth(), B.getDate()) - Date.UTC(A.getFullYear(), A.getMonth(), A.getDate())) / 86400000);
   }
+  function isDate(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')); }
+  /** 기록 날짜는 오늘까지만 허용 */
+  function normDate(s) {
+    if (!isDate(s)) return todayISO();
+    return s > todayISO() ? todayISO() : s;
+  }
   function won(n) { return Math.round(n).toLocaleString('ko-KR'); }
 
   function defaultState() {
     return {
-      v: 1,
+      v: 2,
       createdAt: todayISO(),
       profile: { name: '', baseKcal: 1550, weightStart: null },
       settings: { geminiKey: '', sound: true },
@@ -57,8 +66,15 @@
       goal: { water: 1800 },
       pet: null,
       album: [],
+      retired: [],
       seen: [],
-      days: {}
+      days: {},
+      coins: 0,
+      coinLog: [],
+      flags: {},
+      favs: [],
+      recent: [],
+      custom: []
     };
   }
 
@@ -73,14 +89,22 @@
   S.cycle = Object.assign({ lastStart: todayISO(), cycleLen: 28, periodLen: 5 }, S.cycle);
   S.goal = Object.assign({ water: 1800 }, S.goal);
   if (!Array.isArray(S.album)) S.album = [];
+  if (!Array.isArray(S.retired)) S.retired = [];
   if (!Array.isArray(S.seen)) S.seen = [];
+  if (!Array.isArray(S.favs)) S.favs = [];
+  if (!Array.isArray(S.recent)) S.recent = [];
+  if (!Array.isArray(S.custom)) S.custom = [];
+  if (!Array.isArray(S.coinLog)) S.coinLog = [];
+  if (!S.flags || typeof S.flags !== 'object') S.flags = {};
+  if (typeof S.coins !== 'number' || !isFinite(S.coins)) S.coins = 0;
+  S.v = 2;
 
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* 저장 공간 부족 */ }
   }
 
   function day(date) {
-    const d = date || todayISO();
+    const d = normDate(date);
     if (!S.days[d]) S.days[d] = { water: 0, foods: [], workouts: [], weight: null, condition: { symptoms: [], areas: [], saved: false } };
     const dd = S.days[d];
     if (!dd.condition) dd.condition = { symptoms: [], areas: [], saved: false };
@@ -89,9 +113,35 @@
     return dd;
   }
 
+  /* ── 코인 ─────────────────────────────────────────────── */
+  function grant(n, reason) {
+    if (!n) return 0;
+    S.coins = Math.max(0, Math.round(S.coins + n));
+    S.coinLog.push({ at: Date.now(), day: todayISO(), reason: reason || '', amount: n });
+    if (S.coinLog.length > 80) S.coinLog = S.coinLog.slice(-80);
+    return n;
+  }
+  function spend(n, reason) {
+    if (S.coins < n) return false;
+    S.coins -= n;
+    S.coinLog.push({ at: Date.now(), day: todayISO(), reason: reason || '', amount: -n });
+    if (S.coinLog.length > 80) S.coinLog = S.coinLog.slice(-80);
+    return true;
+  }
+  function oncePerDay(key) {
+    const d = todayISO();
+    if (S.flags[key] === d) return false;
+    S.flags[key] = d;
+    return true;
+  }
+  function coinsToday() {
+    const d = todayISO();
+    return S.coinLog.reduce((a, c) => a + (c.day === d ? c.amount : 0), 0);
+  }
+
   /* ── 주기 ─────────────────────────────────────────────── */
   function cycleDay(date) {
-    const d = date || todayISO();
+    const d = isDate(date) ? date : todayISO();
     const diff = daysBetween(S.cycle.lastStart, d);
     if (diff < 0) return null;
     return (diff % S.cycle.cycleLen) + 1;
@@ -105,6 +155,7 @@
     return PHASES.luteal;
   }
   function currentPhase() { return phaseOfDay(cycleDay()) || PHASES.follicular; }
+  function phaseOn(date) { return phaseOfDay(cycleDay(date)) || PHASES.follicular; }
   function ovulationDay() { return Math.max(S.cycle.periodLen + 3, S.cycle.cycleLen - 14); }
   function nextPeriod() {
     const cd = cycleDay();
@@ -133,7 +184,6 @@
       fertile: cd >= ovu - 1 && cd <= ovu + 1
     };
   }
-
   function phaseDays(key) {
     const ovu = ovulationDay();
     const r = {
@@ -145,9 +195,16 @@
     if (!r || r[0] > r[1]) return '';
     return r[0] + '–' + r[1] + '일차';
   }
+  function setCycleStart(dateIso) {
+    S.cycle.lastStart = normDate(dateIso);
+    let coins = 0;
+    if (oncePerDay('cycleCoin')) coins = grant(COIN.cycle, '생리주기 기록');
+    save();
+    return { coins };
+  }
 
-  function targetKcal() {
-    const p = currentPhase();
+  function targetKcal(date) {
+    const p = phaseOn(date);
     return Math.max(1100, Math.round((S.profile.baseKcal + p.delta) / 10) * 10);
   }
   function macros(kcal) {
@@ -160,49 +217,59 @@
 
   /* ── 기록 ─────────────────────────────────────────────── */
   function addExp(n) {
-    if (!S.pet) return { levelUp: false };
+    if (!S.pet) return { levelUp: false, stageUp: false };
     const before = levelOf(S.pet.exp);
     S.pet.exp += Math.max(0, Math.round(n));
     S.pet.records = (S.pet.records || 0) + 1;
     const after = levelOf(S.pet.exp);
-    return { levelUp: after > before, level: after, stageUp: stageOf(after) > stageOf(before) };
+    const stageUp = stageOf(after) > stageOf(before);
+    let coins = 0;
+    if (stageUp) coins += grant(COIN.stage, '새 모습으로 진화');
+    return { levelUp: after > before, level: after, stageUp, stage: stageOf(after), coins };
   }
 
-  function recordFood(item) {
-    const d = day();
+  function recordFood(item, date) {
+    const d = day(date);
     const entry = Object.assign({ at: Date.now() }, item);
     d.foods.push(entry);
     if (S.pet) {
       S.pet.hunger = Math.min(100, (S.pet.hunger ?? 70) + 12);
       S.pet.happy = Math.min(100, (S.pet.happy ?? 60) + 3);
     }
+    const coins = grant(COIN.food, '식단 기록');
     const r = addExp(8);
     save();
-    return r;
+    return Object.assign({ coins: coins + (r.coins || 0) }, r);
   }
-  function removeFood(at) {
-    const d = day();
+  function removeFood(at, date) {
+    const d = day(date);
     d.foods = d.foods.filter(f => f.at !== at);
     save();
   }
-  function addWater(ml) {
-    const d = day();
+  function addWater(ml, date) {
+    const d = day(date);
     const amount = ml == null ? 200 : ml;
     d.water = Math.max(0, (d.water || 0) + amount);
-    let r = { levelUp: false };
+    let r = { levelUp: false, stageUp: false, coins: 0 };
     if (amount > 0) {
       if (S.pet) S.pet.happy = Math.min(100, (S.pet.happy ?? 60) + 1);
+      const coins = grant(Math.round(COIN.water * amount / 200), '물 마시기');
       r = addExp(3);
+      r.coins = (r.coins || 0) + coins;
     }
     save();
     return r;
   }
-  function setWeight(kg) {
-    const d = day();
+  function setWeight(kg, date) {
+    const d = day(date);
     const first = d.weight == null;
     d.weight = kg;
     if (!S.profile.weightStart) S.profile.weightStart = kg;
-    const r = first ? addExp(10) : { levelUp: false };
+    let r = { levelUp: false, stageUp: false, coins: 0 };
+    if (first) {
+      r = addExp(10);
+      r.coins = (r.coins || 0) + grant(COIN.weight, '체중 기록');
+    }
     save();
     return r;
   }
@@ -215,23 +282,85 @@
     const keys = Object.keys(S.days).filter(k => S.days[k].weight != null).sort().slice(-(n || 30));
     return keys.map(k => ({ date: k, w: S.days[k].weight }));
   }
-  function setCondition(symptoms, areas) {
-    const d = day();
+  function setCondition(symptoms, areas, date) {
+    const d = day(date);
     const first = !d.condition.saved;
     d.condition = { symptoms: symptoms.slice(), areas: areas.slice(), saved: true };
-    const r = first ? addExp(5) : { levelUp: false };
+    let r = { levelUp: false, stageUp: false, coins: 0 };
+    if (first) {
+      r = addExp(5);
+      r.coins = (r.coins || 0) + grant(COIN.condition, '컨디션 기록');
+    }
     save();
     return r;
   }
-  function completeWorkout(routine, elapsedRatio) {
-    const d = day();
-    const ratio = Math.max(0, Math.min(1, elapsedRatio == null ? 1 : elapsedRatio));
-    const kcal = Math.round(routine.kcal * ratio);
-    d.workouts.push({ id: routine.id, name: routine.name, kcal, min: Math.round(routine.min * ratio), at: Date.now() });
+
+  /* 운동 강도 → 소모 칼로리 (MET × 체중 × 시간) */
+  function estimateKcal(min, intensity, weight) {
+    const met = { low: 3.2, mid: 5.2, high: 7.4 }[intensity] || 5.2;
+    const kg = weight || lastWeight() || 55;
+    const m = Math.max(1, Math.min(240, Number(min) || 1));
+    return Math.max(4, Math.round(met * 3.5 * kg / 200 * m));
+  }
+
+  function pushRecent(key) {
+    S.recent = [key].concat(S.recent.filter(k => k !== key)).slice(0, 8);
+  }
+
+  function recordWorkoutEntry(item, date) {
+    const d = day(date);
+    const kcal = Math.max(0, Math.round(item.kcal || 0));
+    const min = Math.max(0, Math.round(item.min || 0));
+    d.workouts.push({ id: item.id || '', name: item.name, kcal, min, kind: item.kind || 'routine', intensity: item.intensity || '', at: Date.now() });
     if (S.pet) S.pet.happy = Math.min(100, (S.pet.happy ?? 60) + 5);
+    if (item.key) pushRecent(item.key);
+    const coins = grant(COIN.workout, '운동 기록');
     const r = addExp(Math.max(4, Math.round(kcal / 3)));
     save();
-    return { kcal, exp: Math.max(4, Math.round(kcal / 3)), levelUp: r.levelUp };
+    return { kcal, min, exp: Math.max(4, Math.round(kcal / 3)), coins: coins + (r.coins || 0), levelUp: r.levelUp, stageUp: r.stageUp };
+  }
+  function completeWorkout(routine, elapsedRatio, date) {
+    const ratio = Math.max(0, Math.min(1, elapsedRatio == null ? 1 : elapsedRatio));
+    return recordWorkoutEntry({
+      id: routine.id, key: 'r:' + routine.id, kind: 'routine', name: routine.name,
+      kcal: Math.round(routine.kcal * ratio), min: Math.round(routine.min * ratio)
+    }, date);
+  }
+  function addCustom(name, min, intensity) {
+    const item = {
+      id: 'c' + Date.now().toString(36),
+      name: String(name || '').trim() || '직접 입력 운동',
+      min: Math.max(1, Math.min(240, Math.round(Number(min) || 1))),
+      intensity: ['low', 'mid', 'high'].includes(intensity) ? intensity : 'mid',
+      kcal: estimateKcal(min, intensity)
+    };
+    S.custom.push(item);
+    S.custom = S.custom.slice(-30);
+    save();
+    return item;
+  }
+  function findWorkout(key) {
+    if (!key) return null;
+    if (key.startsWith('r:')) {
+      const r = (window.ROUTINES || []).find(x => x.id === key.slice(2));
+      return r ? { kind: 'routine', key, name: r.name, min: r.min, kcal: r.kcal, routine: r } : null;
+    }
+    if (key.startsWith('c:')) {
+      const c = S.custom.find(x => x.id === key.slice(2));
+      return c ? { kind: 'custom', key, name: c.name, min: c.min, kcal: c.kcal, custom: c } : null;
+    }
+    return null;
+  }
+  function toggleFav(key) {
+    if (S.favs.includes(key)) S.favs = S.favs.filter(k => k !== key);
+    else S.favs = S.favs.concat(key).slice(-12);
+    save();
+    return S.favs.includes(key);
+  }
+  function removeWorkout(at, date) {
+    const d = day(date);
+    d.workouts = d.workouts.filter(w => w.at !== at);
+    save();
   }
 
   function totals(dateIso) {
@@ -247,15 +376,16 @@
     return t;
   }
 
+  function hasRecord(dateIso) {
+    const d = S.days[dateIso];
+    if (!d) return false;
+    return (d.water || 0) > 0 || d.foods.length || d.workouts.length || d.weight != null || (d.condition && d.condition.saved);
+  }
   function streak() {
     let n = 0;
     let cursor = todayISO();
-    const active = (k) => {
-      const d = S.days[k];
-      return d && ((d.water || 0) > 0 || d.foods.length || d.workouts.length || d.weight != null || d.condition.saved);
-    };
-    if (!active(cursor)) cursor = addDays(cursor, -1);
-    while (active(cursor)) { n++; cursor = addDays(cursor, -1); }
+    if (!hasRecord(cursor)) cursor = addDays(cursor, -1);
+    while (hasRecord(cursor)) { n++; cursor = addDays(cursor, -1); }
     return n;
   }
 
@@ -273,6 +403,7 @@
     return { lv, pct: Math.min(1, (exp - base) / (next - base)), need: next - exp, into: exp - base };
   }
   function petStage() { return S.pet ? stageOf(levelOf(S.pet.exp)) : null; }
+  function stageName(stage) { return STAGE_NAMES[(stage || 1) - 1]; }
   function petTick() {
     if (!S.pet) return;
     const now = Date.now();
@@ -304,10 +435,87 @@
       days: petDays(), records: S.pet.records || 0, level: lv
     });
     S.pet = null;
+    grant(COIN.graduate, '졸업');
     save();
     return true;
   }
-  function petOf(id) { return window.PETS.find(p => p.id === id) || window.PETS[0]; }
+  function petOf(id) { return (window.PETS || []).find(p => p.id === id) || (window.PETS || [])[0]; }
+
+  /* ── 작위 ─────────────────────────────────────────────── */
+  function rankInfo() {
+    const total = S.album.length;
+    const ranks = window.RANKS || [{ title: '초보 사육사', need: 0, note: '' }];
+    let idx = 0;
+    for (let i = 0; i < ranks.length; i++) if (total >= ranks[i].need) idx = i;
+    const cur = ranks[idx];
+    const next = ranks[idx + 1] || null;
+    return {
+      index: idx, total: ranks.length, title: cur.title, note: cur.note,
+      totalGraduated: total, next: next,
+      remain: next ? Math.max(0, next.need - total) : 0,
+      prevNeed: cur.need, nextNeed: next ? next.need : cur.need,
+      pct: next ? Math.min(1, (total - cur.need) / Math.max(1, next.need - cur.need)) : 1
+    };
+  }
+
+  /* ── 일일 상점 (날짜 시드 랜덤 3마리) ─────────────────── */
+  function hashStr(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+  function rngFrom(seed) {
+    let x = seed >>> 0;
+    return function () {
+      x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+      return x / 4294967296;
+    };
+  }
+  function shopLineup(dateIso) {
+    const d = isDate(dateIso) ? dateIso : todayISO();
+    const size = (CFG.shop && CFG.shop.size) || 3;
+    const all = (window.PETS || []).map(p => p.id);
+    const rng = rngFrom(hashStr('pomibit-shop-' + d + '-v2'));
+    for (let i = all.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const t = all[i]; all[i] = all[j]; all[j] = t;
+    }
+    const price = (CFG.shop && CFG.shop.price) || 120;
+    return all.slice(0, size).map((id, i) => ({ id, price: price + i * 20, slot: i, pet: petOf(id) }));
+  }
+  function adoptFromShop(id) {
+    const price = (CFG.shop && CFG.shop.price) || 120;
+    const lineup = shopLineup();
+    const item = lineup.find(x => x.id === id);
+    if (!item) return { ok: false, reason: 'lineup' };
+    return adoptWithCoins(id, item.price);
+  }
+  function adoptWithCoins(id, price) {
+    if (S.coins < price) return { ok: false, reason: 'coins' };
+    if (!spend(price, '상점 입양 · ' + petOf(id).ko)) return { ok: false, reason: 'coins' };
+    if (S.pet) {
+      S.retired.push({
+        id: S.pet.id, nick: S.pet.nick, adoptedAt: S.pet.adoptedAt, leftAt: todayISO(),
+        level: levelOf(S.pet.exp), records: S.pet.records || 0
+      });
+      S.retired = S.retired.slice(-30);
+    }
+    adopt(id, '');
+    save();
+    return { ok: true, pet: petOf(id) };
+  }
+  function resetPet() {
+    if (!S.pet) return { ok: false, reason: 'noPet' };
+    const price = (CFG.shop && CFG.shop.reset) || 70;
+    if (S.coins < price) return { ok: false, reason: 'coins' };
+    if (!spend(price, '성장 되돌리기')) return { ok: false, reason: 'coins' };
+    S.pet.exp = 0;
+    S.pet.hunger = 80;
+    S.pet.happy = 70;
+    S.pet.tick = Date.now();
+    save();
+    return { ok: true };
+  }
 
   /* ── 루틴 필터 ─────────────────────────────────────────── */
   function filterRoutines(condition, phaseKey) {
@@ -315,24 +523,24 @@
     const areaInfo = {};
     (window.AREAS || []).forEach(a => areaInfo[a.key] = a);
     const ok = [], ex = [];
-    for (const r of window.ROUTINES) {
+    for (const r of (window.ROUTINES || [])) {
       let reason = null;
-      for (const a of c.areas) {
-        if ((r.risk || []).includes(a)) { reason = areaInfo[a].label + ' 통증 — ' + areaInfo[a].reason; break; }
+      for (const a of (c.areas || [])) {
+        if ((r.risk || []).includes(a)) { reason = (areaInfo[a] ? areaInfo[a].label : a) + ' 통증 — ' + (areaInfo[a] ? areaInfo[a].reason : '부담 가는 동작'); break; }
       }
-      if (!reason && c.symptoms.includes('headache') && r.intensity !== 'low') reason = '두통 — 중·고강도 제외';
-      if (!reason && (c.symptoms.includes('sleep') || c.symptoms.includes('fatigue')) && r.intensity === 'high') reason = '수면 부족·피로 — 고강도 제외';
-      if (!reason && c.symptoms.includes('cramp') && (r.intensity === 'high' || (r.risk || []).includes('back'))) reason = '생리통 — 복부·고강도 부하 제외';
+      if (!reason && (c.symptoms || []).includes('headache') && r.intensity !== 'low') reason = '두통 — 중·고강도 제외';
+      if (!reason && ((c.symptoms || []).includes('sleep') || (c.symptoms || []).includes('fatigue')) && r.intensity === 'high') reason = '수면 부족·피로 — 고강도 제외';
+      if (!reason && (c.symptoms || []).includes('cramp') && (r.intensity === 'high' || (r.risk || []).includes('back'))) reason = '생리통 — 복부·고강도 부하 제외';
       if (!reason && phaseKey === 'menstrual' && r.intensity === 'high') reason = '생리기 — 고강도 제외';
-      if (!reason && c.symptoms.includes('swelling') && r.intensity === 'high' && r.cat === 'cardio') reason = '붓기 — 착지 충격 큰 유산소 제외';
+      if (!reason && (c.symptoms || []).includes('swelling') && r.intensity === 'high' && r.cat === 'cardio') reason = '붓기 — 착지 충격 큰 유산소 제외';
       if (reason) ex.push({ r, reason }); else ok.push(r);
     }
     const score = (r) => {
       let s = 0;
       if ((r.bestFor || []).includes(phaseKey)) s += 3;
-      for (const a of c.areas) if ((r.helps || []).includes(a)) s += 4;
-      if (c.symptoms.includes('swelling') && r.cat === 'stretch' && r.focus === '다리') s += 2;
-      if (c.symptoms.includes('appetite') && r.cat === 'strength') s += 2;
+      for (const a of (c.areas || [])) if ((r.helps || []).includes(a)) s += 4;
+      if ((c.symptoms || []).includes('swelling') && r.cat === 'stretch' && r.focus === '다리') s += 2;
+      if ((c.symptoms || []).includes('appetite') && r.cat === 'strength') s += 2;
       if (r.intensity === 'low') s += 1;
       return s;
     };
@@ -365,18 +573,20 @@
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           const msg = (data && data.error && data.error.message) || ('HTTP ' + res.status);
-          const e = new Error(msg); e.status = res.status; lastErr = e; 
+          const e = new Error(msg); e.status = res.status; lastErr = e;
           if (res.status === 404) continue;
           throw e;
         }
         const text = (((data.candidates || [])[0] || {}).content || {}).parts?.[0]?.text || '';
         const json = JSON.parse(String(text).replace(/```json|```/g, '').trim());
         if (!json.foods || !json.foods.length) throw new Error('음식을 찾지 못했어요');
-        return { foods: json.foods.map(f => ({
-          name: String(f.name || '음식'), serving: String(f.serving || '1인분'),
-          kcal: Math.max(0, Math.round(+f.kcal || 0)), carb: Math.max(0, Math.round(+f.carb || 0)),
-          protein: Math.max(0, Math.round(+f.protein || 0)), fat: Math.max(0, Math.round(+f.fat || 0))
-        })), note: json.note || '' };
+        return {
+          foods: json.foods.map(f => ({
+            name: String(f.name || '음식'), serving: String(f.serving || '1인분'),
+            kcal: Math.max(0, Math.round(+f.kcal || 0)), carb: Math.max(0, Math.round(+f.carb || 0)),
+            protein: Math.max(0, Math.round(+f.protein || 0)), fat: Math.max(0, Math.round(+f.fat || 0))
+          })), note: json.note || ''
+        };
       } catch (e) { lastErr = e; if (e.status === 404) continue; break; }
     }
     throw lastErr || new Error('분석에 실패했어요');
@@ -386,21 +596,25 @@
   function exportJSON() { return JSON.stringify(S, null, 2); }
   function importJSON(text) {
     const obj = JSON.parse(text);
-    if (!obj || typeof obj !== 'object' || !obj.days) throw new Error('PAWS 백업 파일이 아니에요');
+    if (!obj || typeof obj !== 'object' || !obj.days) throw new Error('포미빗 백업 파일이 아니에요');
     S = Object.assign(defaultState(), obj);
     save();
     return true;
   }
   function reset() { S = defaultState(); save(); }
 
-  window.PAWS = {
-    KEY, PHASES, LEVEL_EXP,
+  window.POMIBIT = {
+    KEY, PHASES, LEVEL_EXP, STAGE_NAMES,
     get state() { return S; },
-    save, day, todayISO, addDays, daysBetween, iso, parseISO, won,
-    cycleDay, phaseOfDay, currentPhase, nextPeriod, fertileWindow, dateMeta, ovulationDay, phaseDays,
+    save, day, todayISO, addDays, daysBetween, iso, parseISO, normDate, won,
+    cycleDay, phaseOfDay, phaseOn, currentPhase, nextPeriod, fertileWindow, dateMeta, ovulationDay, phaseDays, setCycleStart,
     targetKcal, macros,
-    recordFood, removeFood, addWater, setWeight, lastWeight, weightSeries, setCondition, completeWorkout, totals, streak, addExp,
-    levelOf, stageOf, levelProgress, petStage, petTick, petDays, adopt, canGraduate, graduate, petOf,
+    grant, spend, coinsToday,
+    recordFood, removeFood, addWater, setWeight, lastWeight, weightSeries, setCondition,
+    estimateKcal, recordWorkoutEntry, completeWorkout, addCustom, findWorkout, toggleFav, removeWorkout,
+    totals, hasRecord, streak, addExp,
+    levelOf, stageOf, stageName, levelProgress, petStage, petTick, petDays, adopt, canGraduate, graduate, petOf,
+    rankInfo, shopLineup, adoptFromShop, adoptWithCoins, resetPet,
     filterRoutines, analyzeFoodPhoto, exportJSON, importJSON, reset,
     defaultState
   };

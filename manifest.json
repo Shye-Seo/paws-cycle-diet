@@ -1,7 +1,7 @@
 {
-  "name": "PAWS · 포우즈",
-  "short_name": "PAWS",
-  "description": "50종 도트펫과 함께하는 생리주기 다이어트 다이어리",
+  "name": "포미빗 · Pomibit",
+  "short_name": "포미빗",
+  "description": "50종 도트펫과 함께하는 생리주기·다이어트 기록",
   "lang": "ko",
   "start_url": "./",
   "display": "standalone",

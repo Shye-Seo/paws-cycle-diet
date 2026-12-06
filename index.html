@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
-<title>PAWS · 생리주기 다이어트 펫 다이어리</title>
-<meta name="description" content="50종 도트펫과 함께하는 생리주기·다이어트 기록. 컨디션에 맞는 맞춤 운동 루틴과 음식 사진 칼로리 분석까지." />
+<title>포미빗 · 생리주기 다이어트 펫 다이어리</title>
+<meta name="description" content="포미빗(Pomibit) — 50종 도트펫과 함께하는 생리주기·다이어트 기록. 컨디션에 맞는 맞춤 운동 루틴과 음식 사진 칼로리 분석까지." />
 <meta name="theme-color" content="#fdf7ec" />
 <link rel="icon" href="assets/img/icon-192.png" />
 <link rel="apple-touch-icon" href="assets/img/icon-180.png" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-<meta name="apple-mobile-web-app-title" content="PAWS" />
+<meta name="apple-mobile-web-app-title" content="포미빗" />
 <link rel="manifest" href="manifest.json" />
 <link rel="preload" href="assets/fonts/Galmuri11.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="stylesheet" href="css/app.css" />
@@ -20,11 +20,13 @@
   <header class="topbar">
     <a class="brand" href="#" data-nav="home" aria-label="홈으로">
       <img class="brand-paw" src="assets/sprites/ui/paw.webp" alt="" />
-      <span class="brand-word">PAWS</span>
-      <span class="brand-sub">포우즈</span>
+      <span class="brand-word" id="brandWord">포미빗</span>
+      <span class="brand-sub" id="brandSub">Pomibit</span>
     </a>
     <div class="top-actions">
-      <span class="streak-chip" id="streakChip" title="연속 기록"><img src="assets/sprites/ui/medal.webp" alt="" /><span id="streakNum">0일</span></span>
+      <button class="coin-chip" data-act="goFarm" aria-label="코인과 농장">
+        <img src="assets/sprites/ui/coin.webp" alt="" /><span id="coinNum">0</span>
+      </button>
       <button class="icon-btn" id="btnSettings" aria-label="설정">
         <img src="assets/sprites/ui/gear.webp" alt="" />
       </button>
@@ -38,14 +40,16 @@
     <button class="tab" data-nav="cycle"><span class="tab-ico"><img src="assets/sprites/ui/calendar.webp" alt="" /></span><span>주기</span></button>
     <button class="tab" data-nav="workout"><span class="tab-ico"><img src="assets/sprites/ui/workout.webp" alt="" /></span><span>운동</span></button>
     <button class="tab" data-nav="food"><span class="tab-ico"><img src="assets/sprites/ui/meal.webp" alt="" /></span><span>기록</span></button>
-    <button class="tab" data-nav="book"><span class="tab-ico"><img src="assets/sprites/ui/book.webp" alt="" /></span><span>도감</span></button>
+    <button class="tab" data-nav="farm"><span class="tab-ico"><img src="assets/sprites/ui/crown.webp" alt="" /></span><span>농장</span></button>
   </nav>
 </div>
 
 <div id="modal" class="modal-root" hidden></div>
 <div id="toast" class="toast" hidden></div>
 
+<script src="js/config.js"></script>
 <script src="js/data-pets.js"></script>
+<script src="js/data-farm.js"></script>
 <script src="js/data-foods.js"></script>
 <script src="js/data-routines.js"></script>
 <script src="js/core.js"></script>

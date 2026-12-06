@@ -1,4 +1,4 @@
-/* PAWS · 50종 도트펫 도감 데이터 */
+/* 포미빗 · 50종 도트펫 도감 데이터 */
 window.PETS = [
   { id: 'poodle',      ko: '갈색 푸들',       en: 'Toy Poodle',      tint: '#E8C6A0', blurb: '곱슬곱슬 머리카락이 하루의 절반이에요. 산책만 나가면 꼬리를 세우고 걷습니다.' },
   { id: 'squirrel',    ko: '다람쥐',          en: 'Squirrel',        tint: '#DBA36C', blurb: '볼주머니에 도토리를 세 개까지 넣을 수 있어요. 아침에 제일 부지런합니다.' },

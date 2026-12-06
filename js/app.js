@@ -1,21 +1,27 @@
-/* PAWS · 화면과 상호작용 */
+/* 포미빗 · 화면과 상호작용 */
 (function () {
   'use strict';
-  const P = window.PAWS;
+  const P = window.POMIBIT;
+  const CFG = window.APP_CONFIG || {};
+  const APP = CFG.name || '포미빗';
   const view = document.getElementById('view');
   const modal = document.getElementById('modal');
   const toastEl = document.getElementById('toast');
 
   const state = {
     tab: 'home',
+    date: P.todayISO(),
     cycleCursor: new Date(),
     foodQuery: '',
     cat: 'all',
-    bubble: '',
+    farmTab: 'shop',
+    search: '',
     timer: null,
     pendingPhoto: null,
-    importing: false,
-    onboardingShown: false
+    onboarding: false,
+    adoptPick: null,
+    customIntensity: 'mid',
+    evo: null
   };
 
   /* ── 유틸 ───────────────────────────────────────────── */
@@ -25,13 +31,28 @@
   const thumb = (id) => 'assets/sprites/thumbs/' + id + '.webp';
   const fmt = (n) => Math.round(n).toLocaleString('ko-KR');
   const mmss = (s) => String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+  const catLabel = (k) => ((window.CATS || []).find(x => x.key === k) || {}).label || '';
+
+  function dateLabel(d) {
+    const dt = P.parseISO(d);
+    return (dt.getMonth() + 1) + '월 ' + dt.getDate() + '일 (' + DOW[dt.getDay()] + ')';
+  }
+  function dayTag(d) {
+    const today = P.todayISO();
+    if (d === today) return '오늘';
+    if (d === P.addDays(today, -1)) return '어제';
+    const diff = P.daysBetween(d, today);
+    if (diff > 1 && diff <= 7) return diff + '일 전';
+    return '';
+  }
 
   let toastTimer = null;
   function toast(msg) {
     toastEl.textContent = msg;
     toastEl.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2200);
+    toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2400);
   }
 
   function petName() {
@@ -39,115 +60,171 @@
     if (!pet) return '';
     return pet.nick || P.petOf(pet.id).ko;
   }
+  function coinGain(n) { return n > 0 ? ' · +' + n + '코인' : ''; }
 
-  function expResult(r, extra) {
+  function expResult(r) {
     if (!r) return;
-    if (r.levelUp) setTimeout(() => toast('레벨 업! Lv.' + r.level + ' 🎉'), 300);
-    if (r.stageUp) setTimeout(() => toast('새 모습으로 진화했어요! ✨'), 1200);
+    if (r.stageUp) {
+      setTimeout(() => playEvolution(), 260);
+      return;
+    }
+    if (r.levelUp) setTimeout(() => toast('레벨 업! Lv.' + r.level + ' 🎉'), 280);
   }
 
   /* ── 라우팅 ─────────────────────────────────────────── */
+  function paintTabs() {
+    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('is-on', b.dataset.nav === state.tab));
+  }
   function nav(tab) {
     state.tab = tab;
-    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('is-on', b.dataset.nav === tab));
+    paintTabs();
     render();
-    window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
+    view.scrollTo({ top: 0, behavior: 'auto' });
   }
-
-  function render() {
+  function render(keepScroll) {
     P.petTick();
-    updateStreak();
-    const fn = { home: viewHome, cycle: viewCycle, workout: viewWorkout, food: viewFood, book: viewBook }[state.tab] || viewHome;
+    updateTop();
+    const fn = { home: viewHome, cycle: viewCycle, workout: viewWorkout, food: viewFood, farm: viewFarm }[state.tab] || viewHome;
+    const y = view.scrollTop;
     view.innerHTML = fn();
     bindInputs();
+    if (keepScroll) view.scrollTop = y;
+  }
+  function updateTop() {
+    const el = document.getElementById('coinNum');
+    if (el) el.textContent = fmt(P.state.coins);
   }
 
-  function updateStreak() {
-    const n = P.streak();
-    const el = document.getElementById('streakChip');
-    document.getElementById('streakNum').textContent = n + '일';
-    el.title = '연속 기록 ' + n + '일';
+  /* ── 날짜 바 ─────────────────────────────────────────── */
+  function dateBar() {
+    const d = state.date;
+    const isToday = d === P.todayISO();
+    const tag = dayTag(d);
+    return `
+      <div class="datebar">
+        <button class="db-arrow" data-act="datePrev" aria-label="이전 날">‹</button>
+        <label class="db-center">
+          <span class="db-kicker">기록 날짜</span>
+          <span class="db-value">${dateLabel(d)}${tag ? ` <em>${tag}</em>` : ''}</span>
+          <input type="date" id="dateInput" value="${d}" max="${P.todayISO()}" aria-label="기록 날짜 선택" />
+        </label>
+        <button class="db-arrow" data-act="dateNext" ${isToday ? 'disabled' : ''} aria-label="다음 날">›</button>
+        <button class="db-today ${isToday ? 'off' : ''}" data-act="dateToday" ${isToday ? 'disabled' : ''}>오늘</button>
+      </div>`;
   }
 
-  /* ══ 홈 ══════════════════════════════════════════════ */
-  function bubbleText() {
+  function setDate(d) {
+    state.date = P.normDate(d);
+    render();
+  }
+
+  /* ── 홈 ─────────────────────────────────────────────── */
+  function bubbleText(date) {
     const pet = P.state.pet;
     if (!pet) return '';
-    const t = P.totals();
+    const t = P.totals(date);
     if (pet.hunger < 25) return '배에서 꼬르륵… 밥 시간이에요!';
     if (pet.happy < 30) return '심심해요, 잠깐 놀아줄래요?';
     if (P.levelOf(pet.exp) >= 10) return '다 컸어요! 졸업 앨범에 남길까요?';
-    if (t.workoutMin > 0) return '오늘 운동 멋졌어요! 내일도 같이 해요.';
+    const stage = P.petStage();
+    const isToday = date === P.todayISO();
+    if (t.workoutMin > 0) return isToday ? '오늘 운동 멋졌어요! 내일도 같이 해요.' : '이 날도 운동을 남겨뒀네요!';
     if (!t.kcal && t.water === 0) {
-      const ph = P.currentPhase();
+      const ph = P.phaseOn(date);
       return { menstrual: '오늘은 푹 쉬어도 괜찮아요.', follicular: '몸이 가벼운 날이에요!', ovulation: '에너지가 넘치는 하루예요.', luteal: '달달한 게 당기는 날이죠…' }[ph.key];
     }
-    return '기록해줘서 고마워요. 같이 조금씩 가요!';
+    if (stage === 3) return '완성체가 되어 빛이 나요 ✨';
+    return isToday ? '기록해줘서 고마워요. 같이 조금씩 가요!' : '그날 기록을 채워볼래요?';
+  }
+
+  function sceneHTML() {
+    const S = P.state;
+    const pet = S.pet;
+    const date = state.date;
+    const t = P.totals(date);
+    const target = P.targetKcal(date);
+    const hab = pet ? window.habitatOf(pet.id) : window.HABITATS.forest;
+    const stage = pet ? P.petStage() : 1;
+    const lv = pet ? P.levelOf(pet.exp) : 1;
+    const name = pet ? petName() : '';
+
+    const body = pet ? `
+        <div class="bubble">${esc(bubbleText(date))}</div>
+        <div class="hab-name"><img src="${ico('leaf')}" alt="" />${esc(hab.label)}</div>
+        <div class="pet-wrap st-${stage}" data-act="petTap" id="petWrap" aria-label="${esc(name)} 쓰다듬기">
+          <span class="pet-halo" aria-hidden="true"></span>
+          <span class="pet-aura" aria-hidden="true"></span>
+          <span class="pet-spark s1" aria-hidden="true">✦</span>
+          <span class="pet-spark s2" aria-hidden="true">✦</span>
+          <span class="pet-spark s3" aria-hidden="true">✧</span>
+          <img src="${petImg(pet.id, stage)}" alt="${esc(name)}" />
+          ${stage === 3 ? '<span class="pet-crown" aria-hidden="true"><img src="' + ico('crown') + '" alt="" /></span>' : ''}
+          ${stage === 2 ? '<span class="pet-ribbon" aria-hidden="true"><img src="' + ico('ribbon') + '" alt="" /></span>' : ''}
+        </div>
+        <div class="pet-name">${esc(name)} <span class="lv">Lv.${lv}</span> <span class="stage-tag s${stage}">${P.stageName(stage)}</span></div>` : `
+        <div class="scene-empty">
+          <div class="big">아직 농장이 비어 있어요</div>
+          <div class="small muted">50종 중 한 친구를 맞이하면<br/>기록할 때마다 같이 자라요.</div>
+          <button class="btn primary" data-act="goFarm">친구 맞이하기</button>
+        </div>`;
+
+    return `
+      <div class="scene hab-${hab.key}" id="scene">
+        <img class="scene-bg" src="assets/img/hab-${hab.key}.webp" alt="${esc(hab.label)} 배경" />
+        <div class="scene-shade"></div>
+        <div class="scene-top">
+          <span class="scene-chip"><img src="${ico('chart')}" alt="" />${fmt(t.kcal)} / ${fmt(target)}</span>
+          <span class="scene-chip"><img src="${ico('water')}" alt="" />${t.water}ml</span>
+        </div>
+        ${body}
+      </div>`;
   }
 
   function viewHome() {
     const S = P.state;
-    const t = P.totals();
-    const ph = P.currentPhase();
-    const target = P.targetKcal();
+    const date = state.date;
+    const isToday = date === P.todayISO();
+    const t = P.totals(date);
+    const ph = P.phaseOn(date);
+    const target = P.targetKcal(date);
     const mac = P.macros(target);
-    const cd = P.cycleDay();
+    const cd = P.cycleDay(date);
     const np = P.nextPeriod();
     const pet = S.pet;
     const lvInfo = pet ? P.levelProgress(pet.exp) : null;
     const stage = pet ? P.petStage() : null;
-    const name = pet ? petName() : '';
-
-    const scene = pet ? `
-      <div class="scene" id="scene">
-        <img class="scene-bg" src="assets/img/room.webp" alt="" />
-        <div class="scene-shade"></div>
-        <div class="scene-top">
-          <span class="scene-chip"><img src="${ico('chart')}" alt="" />${P.won(t.kcal)} / ${fmt(target)}</span>
-          <span class="scene-chip"><img src="${ico('water')}" alt="" />${t.water}ml</span>
-        </div>
-        <div class="bubble">${esc(bubbleText())}</div>
-        <div class="pet-wrap" data-act="petTap" id="petWrap">
-          <img src="${petImg(pet.id, stage)}" alt="${esc(name)}" />
-        </div>
-        <div class="meters">
-          <div class="meter-row"><span class="meter-label">포만감</span><span class="meter-track"><i class="meter-fill hunger" style="width:${Math.round(pet.hunger)}%"></i></span></div>
-          <div class="meter-row"><span class="meter-label">행복도</span><span class="meter-track"><i class="meter-fill happy" style="width:${Math.round(pet.happy)}%"></i></span></div>
-        </div>
-        <div class="pet-name">${esc(name)} <span class="lv">Lv.${lvInfo.lv}</span></div>
-      </div>` : `
-      <div class="scene">
-        <img class="scene-bg" src="assets/img/room.webp" alt="" />
-        <div class="scene-shade"></div>
-        <div class="scene-empty">
-          <div class="big">아직 방이 비어 있어요</div>
-          <div class="small muted">50종 중 한 친구를 입양하고<br/>기록할 때마다 같이 자라요.</div>
-          <button class="btn primary" data-act="openAdopt">친구 입양하기</button>
-        </div>
-      </div>`;
+    const rank = P.rankInfo();
+    const nextStageExp = pet && stage < 3 ? [0, 0, 210, 630][stage] : 0;
+    const toNextStage = pet && stage < 3 ? Math.max(0, nextStageExp - pet.exp) : 0;
 
     return `
-      ${scene}
+      ${dateBar()}
+      ${sceneHTML()}
+      ${pet ? `<div class="pet-status">
+        <div class="ps-item"><span class="ps-label">포만감</span><span class="meter-track"><i class="meter-fill hunger" style="width:${Math.round(pet.hunger)}%"></i></span></div>
+        <div class="ps-item"><span class="ps-label">행복도</span><span class="meter-track"><i class="meter-fill happy" style="width:${Math.round(pet.happy)}%"></i></span></div>
+        <span class="ps-streak">${P.streak() ? P.streak() + '일 연속' : '첫 기록'}</span>
+      </div>` : ''}
 
       <div class="quick">
         <button data-act="water"><img src="${ico('water')}" alt="" /><b>물 +200</b>${Math.round(t.water / 200)}잔</button>
         <button data-act="goFood"><img src="${ico('meal')}" alt="" /><b>식단</b>${t.foodCount}개</button>
         <button data-act="goWorkout"><img src="${ico('workout')}" alt="" /><b>운동</b>${t.workoutMin}분</button>
-        <button data-act="weightSheet"><img src="${ico('scale')}" alt="" /><b>체중</b>${P.lastWeight() ? P.lastWeight().toFixed(1) : '-'}kg</button>
-        <button data-act="conditionSheet"><img src="${ico('target')}" alt="" /><b>컨디션</b>${P.day().condition.saved ? '완료' : '체크'}</button>
+        <button data-act="weightSheet"><img src="${ico('scale')}" alt="" /><b>체중</b>${P.day(date).weight != null ? P.day(date).weight.toFixed(1) : (isToday && P.lastWeight() ? P.lastWeight().toFixed(1) : '-')}kg</button>
+        <button data-act="conditionSheet"><img src="${ico('target')}" alt="" /><b>컨디션</b>${P.day(date).condition.saved ? '완료' : '체크'}</button>
       </div>
 
       <div class="phase-banner">
-        <div class="phase-badge ${ph.tone}">${ph.label}<br/>D+${cd == null ? '-' : cd}</div>
+        <div class="phase-badge ${ph.tone}">${ph.label}<br/>${cd == null ? '주기 전' : 'D+' + cd}</div>
         <div class="phase-main">
-          <div class="t">${ph.label} · ${cd == null ? '주기를 설정해 주세요' : '주기 ' + cd + '일차'}</div>
-          <div class="s">${np.days != null ? '다음 생리까지 D-' + np.days + ' · ' : ''}목표 ${fmt(target)}kcal</div>
+          <div class="t">${ph.label} · ${cd == null ? (date < S.cycle.lastStart ? '주기 시작 전' : '주기를 설정해 주세요') : '주기 ' + cd + '일차'}</div>
+          <div class="s">${isToday && np.days != null ? '다음 생리까지 D-' + np.days + ' · ' : ''}목표 ${fmt(target)}kcal</div>
         </div>
         <div class="phase-go" data-act="navCycle">주기표 ›</div>
       </div>
 
       <div class="card">
-        <div class="card-title"><img src="${ico('chart')}" alt="" />오늘 먹은 것 <span class="more"><b>${fmt(t.kcal)}</b> / ${fmt(target)} kcal</span></div>
+        <div class="card-title"><img src="${ico('chart')}" alt="" />${isToday ? '오늘' : dateLabel(date)} 먹은 것 <span class="more"><b>${fmt(t.kcal)}</b> / ${fmt(target)} kcal</span></div>
         <div class="kcal-head">
           <span class="kcal-now">${fmt(t.kcal)}</span><span class="kcal-goal">kcal</span>
           <span class="kcal-left">${t.kcal > target ? (t.kcal - target) + 'kcal 초과' : (target - t.kcal) + 'kcal 남음'}</span>
@@ -164,8 +241,29 @@
         </div>
       </div>
 
+      <div class="card grow-card" data-act="goFarm" role="button" tabindex="0">
+        <div class="grow-top">
+          <span class="rank-mark"><img src="${ico('crown')}" alt="" /></span>
+          <div class="grow-name">
+            <div class="t">${esc(rank.title)}</div>
+            <div class="s">졸업 ${rank.totalGraduated}마리 · ${rank.next ? '다음 작위까지 ' + rank.remain + '번' : '최고 작위예요'}</div>
+          </div>
+          <span class="coin-mini"><img src="${ico('coin')}" alt="" />${fmt(S.coins)}</span>
+        </div>
+        <div class="rank-bar"><i style="width:${Math.round(rank.pct * 100)}%"></i></div>
+        ${pet ? `
+        <div class="grow-stage">
+          <span class="stage-pill s${stage}">${P.stageName(stage)}</span>
+          <span class="stage-hint">${stage === 3
+            ? (pet.exp >= 1290 ? '졸업 준비 완료 · 앨범에 남길 수 있어요' : '졸업까지 경험치 ' + (1290 - pet.exp))
+            : '다음 모습까지 경험치 ' + toNextStage}</span>
+        </div>
+        <div class="xp"><i style="width:${Math.round((stage === 3 ? Math.min(1, Math.max(0, (pet.exp - 630) / 660)) : lvInfo.pct) * 100)}%"></i></div>` : ''}
+        <div class="grow-foot">오늘 <b>+${fmt(Math.max(0, P.coinsToday()))}</b>코인 · 농장에서 상점·도감 보기 ›</div>
+      </div>
+
       <div class="card">
-        <div class="card-title"><img src="${ico('sparkle')}" alt="" />오늘의 코치 <span class="more">${ph.label}</span></div>
+        <div class="card-title"><img src="${ico('sparkle')}" alt="" />${isToday ? '오늘의 코치' : '이날의 코치'} <span class="more">${ph.label}</span></div>
         <div class="coach">
           <img class="coach-ava" src="${pet ? petImg(pet.id, stage) : ico('paw')}" alt="" />
           <div>
@@ -178,11 +276,165 @@
         <div class="small muted">${ph.nutrition.map(n => '· ' + esc(n)).join('<br/>')}</div>
       </div>
 
-      <div class="foot">PAWS · 포우즈 — 하루 한 장, 같이 자라는 다이어리</div>
+      <div class="foot">${esc(APP)} · 하루 한 장, 같이 자라는 다이어리</div>
     `;
   }
 
-  /* ══ 주기 ════════════════════════════════════════════ */
+  /* ── 농장 (작위·상점·도감) ────────────────────────────── */
+  function viewFarm() {
+    const S = P.state;
+    const rank = P.rankInfo();
+    const R = window.RANKS || [];
+    const seg = state.farmTab;
+
+    const rankCard = `
+      <div class="rank-hero">
+        <div class="rank-hero-top">
+          <div class="rank-emblem">
+            <img src="${ico('crown')}" alt="" />
+            <span class="rank-lv">${rank.index + 1}/${rank.total}</span>
+          </div>
+          <div class="rank-hero-name">
+            <div class="rk-kicker">나의 작위</div>
+            <div class="rk-title">${esc(rank.title)}</div>
+            <div class="rk-note">${esc(rank.note)}</div>
+          </div>
+          <div class="rank-coin"><img src="${ico('coin')}" alt="" /><b>${fmt(S.coins)}</b><span>코인</span></div>
+        </div>
+        <div class="rank-bar big"><i style="width:${Math.round(rank.pct * 100)}%"></i></div>
+        <div class="rank-hero-foot">
+          <span>졸업 <b>${rank.totalGraduated}</b>마리</span>
+          <span>${rank.next ? '다음 <b>' + esc(rank.next.title) + '</b>까지 ' + rank.remain + '번' : '최고 작위 · 전설의 농장주'}</span>
+        </div>
+        <div class="rank-dots">${R.map((r, i) => `<i class="${i <= rank.index ? 'on' : ''}" title="${esc(r.title)}"></i>`).join('')}</div>
+      </div>`;
+
+    const shop = state.farmTab === 'shop' ? shopHTML() : '';
+    const dex = state.farmTab === 'dex' ? dexHTML() : '';
+    const album = state.farmTab === 'album' ? albumHTML() : '';
+
+    return `
+      ${rankCard}
+      <div class="seg" role="tablist">
+        <button class="${seg === 'shop' ? 'on' : ''}" data-act="farmTab" data-key="shop">오늘의 상점</button>
+        <button class="${seg === 'dex' ? 'on' : ''}" data-act="farmTab" data-key="dex">도감 ${S.seen.length}/50</button>
+        <button class="${seg === 'album' ? 'on' : ''}" data-act="farmTab" data-key="album">앨범 ${S.album.length}</button>
+      </div>
+      ${shop}${dex}${album}
+      <div class="foot">${esc(APP)} · 농장에서 친구를 맞이하고 기록으로 코인을 모아요</div>
+    `;
+  }
+
+  function shopHTML() {
+    const S = P.state;
+    const lineup = P.shopLineup();
+    const resetPrice = (CFG.shop && CFG.shop.reset) || 70;
+    const pet = S.pet;
+    const now = new Date();
+    const left = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) - now;
+    const hh = Math.floor(left / 3600000), mm = Math.floor((left % 3600000) / 60000);
+    const today = P.todayISO();
+
+    const cards = lineup.map((item, i) => {
+      const p = item.pet;
+      const hab = window.habitatOf(p.id);
+      const seen = S.seen.includes(p.id);
+      const owned = pet && pet.id === p.id;
+      const can = S.coins >= item.price;
+      return `
+        <div class="shop-card ${i === 0 ? 'featured' : ''}">
+          <div class="shop-stage" style="background-image:url(assets/img/hab-${hab.key}.webp)">
+            <img src="${petImg(p.id, 1)}" alt="${esc(p.ko)}" />
+            ${i === 0 ? '<span class="shop-flag">오늘의 추천</span>' : ''}
+          </div>
+          <div class="shop-body">
+            <div class="shop-name">${esc(p.ko)} ${seen ? '<span class="mini-tag">도감</span>' : ''}</div>
+            <div class="shop-hab">${esc(hab.label)}</div>
+            <div class="shop-blurb">${esc(p.blurb)}</div>
+            <div class="shop-buy">
+              <span class="price ${can ? '' : 'short'}"><img src="${ico('coin')}" alt="" />${item.price}</span>
+              <button class="btn ${can ? 'primary' : 'ghost'} sm" data-act="buyPet" data-id="${p.id}" ${owned ? 'disabled' : ''}>${owned ? '함께하는 중' : (can ? '입양하기' : '코인 부족')}</button>
+            </div>
+          </div>
+        </div>`;
+    }).join('');
+
+    return `
+      <div class="card shop-head-card">
+        <div class="row between">
+          <div class="card-title" style="margin:0"><img src="${ico('coin')}" alt="" />오늘의 친구 3명</div>
+          <span class="refresh">${hh}시간 ${String(mm).padStart(2, '0')}분 뒤 새로 와요</span>
+        </div>
+        <div class="small muted" style="margin-top:4px">매일 자정에 50종 중 3명이 새로 찾아와요. 코인으로 입양하면 바로 함께 지내요.</div>
+      </div>
+      <div class="shop-list">${cards}</div>
+
+      <div class="card reset-card">
+        <div class="card-title"><img src="${ico('ribbon')}" alt="" />지금 친구 처음부터 키우기</div>
+        <div class="small muted">${pet ? esc(petName()) + '를 아기(1단계)로 되돌려요. 기록·앨범은 그대로 남아요.' : '지금은 키우는 친구가 없어요.'}</div>
+        <div class="row between" style="margin-top:9px">
+          <span class="price ${S.coins >= resetPrice ? '' : 'short'}"><img src="${ico('coin')}" alt="" />${resetPrice}</span>
+          <button class="btn sm ${S.coins >= resetPrice && pet ? 'mint' : 'ghost'}" data-act="resetPet" ${pet && S.coins >= resetPrice ? '' : 'disabled'}>되돌리기</button>
+        </div>
+      </div>
+
+      <div class="card coin-guide">
+        <div class="card-title"><img src="${ico('coin')}" alt="" />코인 모으는 법</div>
+        <div class="coin-rows">
+          <span>식단 기록 <b>+${CFG.coin.food}</b></span>
+          <span>물 200ml <b>+${CFG.coin.water}</b></span>
+          <span>운동 완료 <b>+${CFG.coin.workout}</b></span>
+          <span>컨디션 저장 <b>+${CFG.coin.condition}</b></span>
+          <span>체중 기록 <b>+${CFG.coin.weight}</b></span>
+          <span>생리주기 기록 <b>+${CFG.coin.cycle}</b></span>
+          <span>새 모습 진화 <b>+${CFG.coin.stage}</b></span>
+          <span>졸업 <b>+${CFG.coin.graduate}</b></span>
+        </div>
+        <div class="note" style="margin-top:8px">오늘 모은 코인 <b>+${fmt(Math.max(0, P.coinsToday()))}</b> · 상점 가격은 매일 같아요(첫 번째 친구가 가장 싸요).</div>
+      </div>`;
+  }
+
+  function dexHTML() {
+    const S = P.state;
+    const albumIds = S.album.map(a => a.id);
+    const dex = window.PETS.map(p => {
+      const seen = S.seen.includes(p.id);
+      return `<button class="dex ${seen ? '' : 'locked'} ${albumIds.includes(p.id) ? 'album' : ''}" data-act="petDetail" data-id="${p.id}">
+        <img src="${thumb(p.id)}" alt="${seen ? esc(p.ko) : '미발견'}" />
+        <div class="nm">${seen ? esc(p.ko) : '???'}</div>
+      </button>`;
+    }).join('');
+    return `
+      <div class="card">
+        <div class="card-title"><img src="${ico('book')}" alt="" />50종 도감 <span class="more">${S.seen.length} / 50 발견</span></div>
+        <div class="dex-grid">${dex}</div>
+        <div class="note" style="margin-top:10px">친구를 눌러 1→2→3단계 진화 모습과 사는 곳을 볼 수 있어요. 미리보기는 기록에 영향을 주지 않아요.</div>
+      </div>`;
+  }
+
+  function albumHTML() {
+    const S = P.state;
+    const grads = S.album.slice().reverse().map(a => `
+      <div class="album-row">
+        <img src="${thumb(a.id)}" alt="" />
+        <div class="nm">${esc(a.nick || P.petOf(a.id).ko)}<small>${esc(P.petOf(a.id).ko)} · ${a.adoptedAt.slice(5).replace('-', '/')} ~ ${a.graduatedAt.slice(5).replace('-', '/')}</small></div>
+        <div class="tiny muted">${a.days}일 · ${a.records}회</div>
+      </div>`).join('');
+    const retired = S.retired.slice().reverse().map(a => `
+      <div class="album-row retired">
+        <img src="${thumb(a.id)}" alt="" />
+        <div class="nm">${esc(a.nick || P.petOf(a.id).ko)}<small>${esc(P.petOf(a.id).ko)} · ${a.adoptedAt.slice(5).replace('-', '/')} ~ ${a.leftAt.slice(5).replace('-', '/')}</small></div>
+        <div class="tiny muted">Lv.${a.level} · 보냄</div>
+      </div>`).join('');
+    return `
+      <div class="card">
+        <div class="card-title"><img src="${ico('medal')}" alt="" />졸업 앨범 <span class="more">${S.album.length}마리</span></div>
+        ${grads || '<div class="empty">아직 졸업한 친구가 없어요. Lv.10까지 키워보세요.</div>'}
+      </div>
+      ${S.retired.length ? `<div class="card"><div class="card-title"><img src="${ico('paw')}" alt="" />떠나보낸 친구 <span class="more">${S.retired.length}마리</span></div>${retired}</div>` : ''}`;
+  }
+
+  /* ── 주기 ─────────────────────────────────────────────── */
   function viewCycle() {
     const S = P.state;
     const ph = P.currentPhase();
@@ -191,34 +443,36 @@
     const fw = P.fertileWindow();
     const ovu = P.ovulationDay();
 
-    const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
     const cur = state.cycleCursor;
     const y = cur.getFullYear(), m = cur.getMonth();
     const first = new Date(y, m, 1);
     const startDow = first.getDay();
     const daysIn = new Date(y, m + 1, 0).getDate();
     const prevDays = new Date(y, m, 0).getDate();
+    const today = P.todayISO();
     let cells = '';
-    for (let i = 0; i < startDow; i++) {
-      cells += `<div class="cal-cell dim">${prevDays - startDow + 1 + i}</div>`;
-    }
+    for (let i = 0; i < startDow; i++) cells += `<div class="cal-cell dim">${prevDays - startDow + 1 + i}</div>`;
     for (let d = 1; d <= daysIn; d++) {
-      const iso = y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
-      const meta = P.dateMeta(iso);
-      const rec = S.days[iso];
-      const hasRec = rec && ((rec.water || 0) > 0 || (rec.foods || []).length || (rec.workouts || []).length || rec.weight != null || (rec.condition && rec.condition.saved));
+      const di = y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+      const meta = P.dateMeta(di);
+      const hasRec = P.hasRecord(di);
+      const future = di > today;
       let cls = 'cal-cell';
       if (meta.period) cls += ' period';
       else if (meta.fertile) cls += ' fertile';
       if (meta.cd === ovu && meta.fertile) cls += ' ovu';
-      if (iso === P.todayISO()) cls += ' today';
-      cells += `<div class="${cls}">${d}${hasRec ? '<span class="dot"></span>' : ''}</div>`;
+      if (di === today) cls += ' today';
+      if (di === state.date) cls += ' picked';
+      if (future) cls += ' future';
+      cells += `<${future ? 'div' : 'button'} class="${cls}" ${future ? 'aria-disabled="true"' : `data-act="calDay" data-date="${di}"`}>${d}${hasRec ? '<span class="dot"></span>' : ''}</${future ? 'div' : 'button'}>`;
     }
     const tail = (7 - ((startDow + daysIn) % 7)) % 7;
     for (let i = 1; i <= tail; i++) cells += `<div class="cal-cell dim">${i}</div>`;
 
+    const nextMonthLocked = (y === new Date().getFullYear() && m === new Date().getMonth());
+
     const phaseChips = Object.values(P.PHASES).map(p => `
-      <div class="card flat" style="padding:10px 11px;border-color:${p.key === ph.key ? 'var(--pink-2)' : 'var(--line)'};background:${p.key === ph.key ? '#fff5f8' : '#fffaf2'}">
+      <div class="card flat phase-chip ${p.key === ph.key ? 'on' : ''}">
         <div class="row between">
           <span class="pill ${p.tone === 'pink' ? 'pink' : p.tone === 'mint' ? 'mint' : p.tone === 'butter' ? 'butter' : ''}">${p.label}</span>
           <span class="tiny muted">${P.phaseDays(p.key)}</span>
@@ -230,13 +484,11 @@
     return `
       <div class="card">
         <div class="row between">
-          <div>
-            <div class="row" style="gap:6px">
-              <span class="phase-badge ${ph.tone}" style="width:40px;height:40px;font-size:9px">${ph.short}</span>
-              <div>
-                <div class="bold" style="font-size:15px">${ph.label}</div>
-                <div class="tiny muted">${cd == null ? '시작일을 입력해 주세요' : '주기 ' + cd + '일차 · ' + ph.dayLabel}</div>
-              </div>
+          <div class="row" style="gap:8px">
+            <span class="phase-badge ${ph.tone}" style="width:42px;height:42px;font-size:9px">${ph.short}</span>
+            <div>
+              <div class="bold" style="font-size:15px">${ph.label}</div>
+              <div class="tiny muted">${cd == null ? '시작일을 입력해 주세요' : '주기 ' + cd + '일차 · ' + ph.dayLabel}</div>
             </div>
           </div>
           <div class="center">
@@ -258,11 +510,11 @@
           <div class="cal-title">${y}년 ${m + 1}월</div>
           <div class="cal-nav">
             <button data-act="calPrev" aria-label="이전 달">‹</button>
-            <button data-act="calNext" aria-label="다음 달">›</button>
+            <button data-act="calNext" aria-label="다음 달" ${nextMonthLocked ? 'disabled' : ''}>›</button>
           </div>
         </div>
         <div class="cal-grid">
-          ${weekdays.map((w, i) => `<div class="cal-dow" style="color:${i === 0 ? '#d98ca4' : i === 6 ? '#7aa8c9' : 'var(--muted)'}">${w}</div>`).join('')}
+          ${DOW.map((w, i) => `<div class="cal-dow" style="color:${i === 0 ? '#d98ca4' : i === 6 ? '#7aa8c9' : 'var(--muted)'}">${w}</div>`).join('')}
           ${cells}
         </div>
         <div class="legend">
@@ -271,13 +523,14 @@
           <span><i style="background:#d9c9f5"></i>배란</span>
           <span><i style="background:var(--mint-2);border-radius:50%"></i>기록 있음</span>
         </div>
+        <div class="note" style="margin-top:8px">날짜를 누르면 그날 기록을 확인하고 채울 수 있어요. 오늘 이후 날짜는 아직 기록할 수 없어요.</div>
       </div>
 
       <div class="card">
         <div class="card-title"><img src="${ico('calendar')}" alt="" />주기 설정</div>
         <div class="field">
           <label for="lastStart">마지막 시작일</label>
-          <input type="date" id="lastStart" value="${S.cycle.lastStart}" max="${P.todayISO()}" data-change="lastStart" />
+          <input type="date" id="lastStart" value="${S.cycle.lastStart}" max="${today}" data-change="lastStart" />
         </div>
         <div class="field">
           <label>주기 길이</label>
@@ -314,9 +567,9 @@
     `;
   }
 
-  /* ══ 운동 ════════════════════════════════════════════ */
+  /* ── 운동 ─────────────────────────────────────────────── */
   function conditionHTML(compact) {
-    const d = P.day();
+    const d = P.day(state.date);
     const c = d.condition;
     const sym = window.SYMPTOMS.map(s => `<button class="chip ${c.symptoms.includes(s.key) ? 'on' : ''}" data-act="toggleSym" data-key="${s.key}">${s.label}</button>`).join('');
     const area = window.AREAS.map(a => `<button class="chip mint ${c.areas.includes(a.key) ? 'on' : ''}" data-act="toggleArea" data-key="${a.key}">${a.label}</button>`).join('');
@@ -324,19 +577,52 @@
       <div class="chips">${sym}</div>
       <div class="chip-label">불편한 부위</div>
       <div class="chips">${area}</div>
-      ${compact ? '' : `<button class="btn primary block" style="margin-top:11px" data-act="saveCondition">오늘 컨디션 저장</button>`}`;
+      ${compact ? '' : `<button class="btn primary block" style="margin-top:11px" data-act="saveCondition">${state.date === P.todayISO() ? '오늘' : dateLabel(state.date)} 컨디션 저장</button>`}`;
   }
 
-  function viewWorkout() {
-    const S = P.state;
-    const d = P.day();
-    const c = d.condition;
-    const ph = P.currentPhase();
-    const { ok, ex } = P.filterRoutines(c, ph.key);
-    const list = state.cat === 'all' ? ok : ok.filter(r => r.cat === state.cat);
-    const catLabel = (k) => (window.CATS.find(x => x.key === k) || {}).label || '';
+  const CHO = ['ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
+  /* 한글 초성 블록(U+1100~)과 호환 자모(U+3131~)를 같은 글자로 맞춥니다 */
+  function normJamo(ch) {
+    const c = ch.charCodeAt(0);
+    if (c >= 0x1100 && c <= 0x1112) return CHO[c - 0x1100];
+    if (c >= 0x3131 && c <= 0x314E) return ch;
+    return null;
+  }
+  function choseong(s) {
+    return Array.from(String(s)).map(ch => {
+      const c = ch.charCodeAt(0);
+      if (c >= 0xAC00 && c <= 0xD7A3) return CHO[Math.floor((c - 0xAC00) / 588)];
+      const j = normJamo(ch);
+      if (j) return j;
+      return ch.toLowerCase();
+    }).join('');
+  }
+  function isConsonantQuery(q) {
+    return q.length > 0 && Array.from(q).every(ch => CHO.includes(ch));
+  }
+  function normQuery(q) {
+    return Array.from(q).map(ch => normJamo(ch) || ch).join('').toLowerCase();
+  }
+  function searchRoutines(q) {
+    const raw = normQuery(q.trim()).replace(/\s+/g, '');
+    if (!raw) return [];
+    const cons = isConsonantQuery(raw);
+    return (window.ROUTINES || []).filter(r => {
+      const full = r.name + ' ' + (r.focus || '') + ' ' + catLabel(r.cat) + ' ' + (r.equip || ' ') + ' ' +
+        (r.steps || []).map(x => x[0]).join(' ');
+      const hay = full.toLowerCase().replace(/\s+/g, '');
+      if (hay.includes(raw)) return true;
+      if (cons && choseong(full).replace(/\s+/g, '').includes(raw)) return true;
+      return false;
+    });
+  }
 
-    const cards = list.map(r => `
+  function routineRow(r, opts) {
+    const c = P.day(state.date).condition;
+    const helpful = (c.areas || []).some(a => (r.helps || []).includes(a)) || (c.symptoms.includes('swelling') && r.focus === '다리');
+    const key = 'r:' + r.id;
+    const fav = P.state.favs.includes(key);
+    return `
       <div class="routine">
         <div class="ico"><img src="${ico({ pilates: 'sparkle', stretch: 'heart', strength: 'workout', cardio: 'sun', rehab: 'target', yoga: 'moon' }[r.cat] || 'workout')}" alt="" /></div>
         <div class="body">
@@ -347,26 +633,76 @@
             <span>${r.kcal}kcal</span>
             <span>${'●'.repeat(r.level)}${'○'.repeat(3 - r.level)}</span>
             ${r.equip && r.equip !== '없음' ? `<span>${esc(r.equip)}</span>` : ''}
-            ${(c.areas.some(a => (r.helps || []).includes(a)) || (c.symptoms.includes('swelling') && r.focus === '다리')) ? '<span class="hl">오늘 도움</span>' : ''}
+            ${helpful ? '<span class="hl">추천</span>' : ''}
           </div>
         </div>
+        <button class="fav ${fav ? 'on' : ''}" data-act="favRoutine" data-key="${key}" aria-label="즐겨찾기">★</button>
         <button class="go" data-act="startRoutine" data-id="${r.id}" aria-label="${esc(r.name)} 시작">▶</button>
-      </div>`).join('');
+      </div>`;
+  }
 
+  function chipLabel(key) {
+    const w = P.findWorkout(key);
+    return w ? w.name.replace(/\s*\d+분$/, '') : '';
+  }
+
+  function viewWorkout() {
+    const S = P.state;
+    const date = state.date;
+    const d = P.day(date);
+    const c = d.condition;
+    const ph = P.phaseOn(date);
+    const { ok, ex } = P.filterRoutines(c, ph.key);
+    const list = state.cat === 'all' ? ok : ok.filter(r => r.cat === state.cat);
+    const q = state.search.trim();
+    const hits = searchRoutines(q).slice(0, 12);
+    const favs = S.favs.map(P.findWorkout).filter(Boolean);
+    const recents = S.recent.map(P.findWorkout).filter(Boolean).slice(0, 6);
+    const isToday = date === P.todayISO();
+
+    const cards = list.map(r => routineRow(r)).join('');
     const reasonLines = ex.slice(0, 12).map(e => `<li><b>${esc(e.r.name)}</b> · ${esc(e.reason)}</li>`).join('');
+    const hitCards = hits.map(r => routineRow(r)).join('');
+
+    const chip = (w) => `<button class="w-chip" data-act="chipWorkout" data-key="${w.key}">
+        <span class="wc-ico">${w.kind === 'routine' ? '▶' : '+'}</span>
+        <span class="wc-name">${esc(chipLabel(w.key))}</span>
+        <span class="wc-meta">${w.min}분 · ${w.kcal}kcal</span>
+      </button>`;
 
     return `
+      ${dateBar()}
       <div class="card">
-        <div class="card-title"><img src="${ico('target')}" alt="" />오늘 컨디션 체크
+        <div class="card-title"><img src="${ico('target')}" alt="" />${isToday ? '오늘' : dateLabel(date)} 컨디션 체크
           <span class="more">${c.saved ? '<b>저장됨</b>' : '선택'}</span></div>
         <div class="small muted" style="margin-bottom:8px">증상과 아픈 부위를 체크하면 아래 루틴이 자동으로 바뀌어요.</div>
         ${conditionHTML(false)}
       </div>
 
+      <div class="card search-card">
+        <div class="card-title"><img src="${ico('sparkle')}" alt="" />운동 찾기 <span class="more">${(window.ROUTINES || []).length}종</span></div>
+        <div class="search-row">
+          <input class="input" id="workoutSearch" type="search" placeholder="운동 이름·부위·초성 검색 (예: 스쿼트, 하체, ㅅㅋㅌ)" value="${esc(state.search)}" autocomplete="off" />
+          <button class="btn primary sm" data-act="customWorkout">직접 입력</button>
+        </div>
+        <div id="workoutResults">${q ? `<div class="search-results ws">${hitCards || `<div class="empty">'${esc(q)}'와 맞는 운동이 없어요. 직접 입력으로 기록해 보세요.</div>`}</div>` : ''}</div>
+      </div>
+
+      ${favs.length || recents.length ? `
+      <div class="card chip-card">
+        <div class="card-title"><img src="${ico('heart')}" alt="" />한 번에 기록하기</div>
+        ${favs.length ? `<div class="chip-label">즐겨찾기</div><div class="w-scroll">${favs.map(chip).join('')}</div>` : ''}
+        ${recents.length ? `<div class="chip-label">최근 운동</div><div class="w-scroll">${recents.map(chip).join('')}</div>` : ''}
+        <div class="note" style="margin-top:6px">루틴 오른쪽 ★를 누르면 즐겨찾기에 담겨요.</div>
+      </div>` : `
+      <div class="card tight">
+        <div class="row" style="gap:7px"><img src="${ico('clock')}" alt="" style="width:15px;height:15px;image-rendering:pixelated" /><div class="tiny muted">루틴 오른쪽 ★를 누르면 즐겨찾기에 담겨 다음부터 한 번에 시작할 수 있어요.</div></div>
+      </div>`}
+
       <div class="safety">
         <img src="${ico('sparkle')}" alt="" />
         <div>${c.areas.length || c.symptoms.length
-          ? `오늘 체크한 <b>${[...c.areas.map(a => (window.AREAS.find(x => x.key === a) || {}).label), ...c.symptoms.map(s => (window.SYMPTOMS.find(x => x.key === s) || {}).label)].filter(Boolean).join('·')}</b> 때문에 ${ex.length}개 루틴을 뺐어요. 남은 ${ok.length}개 중에서 골라보세요.`
+          ? `체크한 <b>${[...c.areas.map(a => (window.AREAS.find(x => x.key === a) || {}).label), ...c.symptoms.map(s => (window.SYMPTOMS.find(x => x.key === s) || {}).label)].filter(Boolean).join('·')}</b> 때문에 ${ex.length}개 루틴을 뺐어요. 남은 ${ok.length}개 중에서 골라보세요.`
           : '체크한 조건이 없어 전체 루틴을 보여드려요. 컨디션을 체크하면 더 안전한 루틴만 남겨요.'}</div>
       </div>
 
@@ -376,15 +712,20 @@
 
       <div>${cards || `<div class="card center small muted">이 카테고리에는 지금 조건에서 추천할 루틴이 없어요.<br/>컨디션을 바꾸거나 다른 카테고리를 봐주세요.</div>`}</div>
 
-      ${ex.length ? `<details class="excluded"><summary>오늘 제외된 루틴 ${ex.length}개 · 이유 보기</summary><ul>${reasonLines}</ul></details>` : ''}
+      ${ex.length ? `<details class="excluded"><summary>제외된 루틴 ${ex.length}개 · 이유 보기</summary><ul>${reasonLines}</ul></details>` : ''}
+
+      ${d.workouts.length ? `<div class="card">
+        <div class="card-title"><img src="${ico('workout')}" alt="" />${isToday ? '오늘' : dateLabel(date)} 운동 기록 <span class="more">${d.workouts.reduce((a, w) => a + w.min, 0)}분</span></div>
+        ${d.workouts.slice().reverse().map(w => `<div class="log-item"><div class="nm">${esc(w.name)}<small>${w.min}분 · ${w.kcal}kcal${w.intensity === 'low' ? ' · 가볍게' : w.intensity === 'high' ? ' · 힘들게' : ''}</small></div><button class="del" data-act="delWorkout" data-at="${w.at}">✕</button></div>`).join('')}
+      </div>` : ''}
 
       <div class="card tight">
-        <div class="row" style="gap:7px"><img src="${ico('clock')}" alt="" style="width:15px;height:15px;image-rendering:pixelated" /><div class="tiny muted">루틴을 끝내면 소모 칼로리와 펫 경험치가 자동으로 기록돼요.</div></div>
+        <div class="row" style="gap:7px"><img src="${ico('clock')}" alt="" style="width:15px;height:15px;image-rendering:pixelated" /><div class="tiny muted">루틴을 끝내면 소모 칼로리와 친구 경험치, 코인이 자동으로 기록돼요.</div></div>
       </div>
     `;
   }
 
-  /* ══ 식단/기록 ═══════════════════════════════════════ */
+  /* ── 기록(식단) ───────────────────────────────────────── */
   function foodResults() {
     const q = state.foodQuery.trim();
     if (!q) return '';
@@ -430,13 +771,15 @@
 
   function viewFood() {
     const S = P.state;
-    const d = P.day();
-    const t = P.totals();
-    const target = P.targetKcal();
+    const date = state.date;
+    const isToday = date === P.todayISO();
+    const d = P.day(date);
+    const t = P.totals(date);
+    const target = P.targetKcal(date);
     const mac = P.macros(target);
     const hasKey = !!(S.settings.geminiKey || '').trim();
     const cups = Math.min(9, Math.round((t.water || 0) / 200));
-    const w = P.lastWeight();
+    const w = d.weight != null ? d.weight : P.lastWeight();
 
     const logs = d.foods.length ? d.foods.slice().reverse().map(f => `
       <div class="log-item">
@@ -446,6 +789,7 @@
       </div>`).join('') : `<div class="empty">아직 기록한 음식이 없어요.</div>`;
 
     return `
+      ${dateBar()}
       <div class="photo-card">
         <img class="cam" src="${ico('camera')}" alt="" />
         <div class="t">사진으로 칼로리 분석</div>
@@ -458,7 +802,7 @@
       </div>
 
       <div class="card">
-        <div class="card-title"><img src="${ico('chart')}" alt="" />오늘 합계 <span class="more"><b>${fmt(t.kcal)}</b> / ${fmt(target)} kcal</span></div>
+        <div class="card-title"><img src="${ico('chart')}" alt="" />${isToday ? '오늘' : dateLabel(date)} 합계 <span class="more"><b>${fmt(t.kcal)}</b> / ${fmt(target)} kcal</span></div>
         <div class="bar"><i style="width:${Math.min(100, (t.kcal / target) * 100)}%"></i></div>
         <div class="macro-row">
           <div class="macro"><div class="m">탄수화물</div><div class="v">${Math.round(t.carb)}<span> / ${mac.carb}g</span></div></div>
@@ -486,75 +830,18 @@
       <div class="card">
         <div class="card-title"><img src="${ico('scale')}" alt="" />체중 <span class="more">${w ? '<b>' + w.toFixed(1) + '</b>kg' : '기록 없음'}</span></div>
         ${weightGraph()}
-        <button class="btn mint block sm" style="margin-top:8px" data-act="weightSheet">오늘 체중 기록</button>
+        <button class="btn mint block sm" style="margin-top:8px" data-act="weightSheet">${isToday ? '오늘' : dateLabel(date)} 체중 기록</button>
       </div>
 
       <div class="card">
-        <div class="card-title"><img src="${ico('meal')}" alt="" />오늘 먹은 것 <span class="more">${d.foods.length}개</span></div>
+        <div class="card-title"><img src="${ico('meal')}" alt="" />${isToday ? '오늘' : dateLabel(date)} 먹은 것 <span class="more">${d.foods.length}개</span></div>
         ${logs}
       </div>
-    `;
-  }
 
-  /* ══ 도감 ════════════════════════════════════════════ */
-  function viewBook() {
-    const S = P.state;
-    const pet = S.pet;
-    const lv = pet ? P.levelOf(pet.exp) : 0;
-    const lg = pet ? P.levelProgress(pet.exp) : null;
-    const stage = pet ? P.petStage() : 0;
-    const albumIds = S.album.map(a => a.id);
-
-    const petCard = pet ? `
-      <div class="card">
-        <div class="pet-card">
-          <div class="shot"><img src="${petImg(pet.id, stage)}" alt="${esc(petName())}" /></div>
-          <div class="info">
-            <div class="nm">${esc(petName())}</div>
-            <div class="sub">${esc(P.petOf(pet.id).ko)} · Lv.${lv} · ${P.petDays()}일째</div>
-            <div class="xp"><i style="width:${Math.round(lg.pct * 100)}%"></i></div>
-            <div class="pet-stats"><span>경험치 <b>${fmt(pet.exp)}</b></span><span>기록 <b>${pet.records || 0}</b>회</span>${lv < 10 ? `<span>다음까지 <b>${lg.need}</b></span>` : '<span class="pill pink">졸업 가능</span>'}</div>
-          </div>
-        </div>
-        <div class="divider"></div>
-        ${lv >= 10
-          ? `<button class="btn primary block" data-act="graduate">졸업 앨범에 남기기</button><div class="note center" style="margin-top:6px">졸업하면 새 친구를 입양할 수 있어요. 기록은 앨범에 남아요.</div>`
-          : `<div class="note center">Lv.10이 되면 완성체로 졸업할 수 있어요. 완성체는 도감 카드에 ★로 표시돼요.</div>`}
-      </div>` : `
-      <div class="card center">
-        <div class="bold" style="font-size:14px">지금은 빈 방이에요</div>
-        <div class="small muted" style="margin:4px 0 10px">50종 중 한 친구를 골라 다시 시작해요.</div>
-        <button class="btn primary" data-act="openAdopt">새 친구 입양하기</button>
-      </div>`;
-
-    const album = S.album.length ? `
-      <div class="card">
-        <div class="card-title"><img src="${ico('medal')}" alt="" />졸업 앨범 <span class="more">${S.album.length}마리</span></div>
-        ${S.album.slice().reverse().map(a => `
-          <div class="album-row">
-            <img src="${thumb(a.id)}" alt="" />
-            <div class="nm">${esc(a.nick || P.petOf(a.id).ko)}<small>${esc(P.petOf(a.id).ko)} · ${a.adoptedAt.slice(5).replace('-', '/')} ~ ${a.graduatedAt.slice(5).replace('-', '/')}</small></div>
-            <div class="tiny muted">${a.days}일 · ${a.records}회</div>
-          </div>`).join('')}
-      </div>` : '';
-
-    const dex = window.PETS.map(p => {
-      const seen = S.seen.includes(p.id);
-      return `<button class="dex ${seen ? '' : 'locked'} ${albumIds.includes(p.id) ? 'album' : ''}" data-act="petDetail" data-id="${p.id}">
-        <img src="${thumb(p.id)}" alt="${esc(p.ko)}" />
-        <div class="nm">${seen ? esc(p.ko) : '???'}</div>
-      </button>`;
-    }).join('');
-
-    return `
-      ${petCard}
-      ${album}
-      <div class="card">
-        <div class="card-title"><img src="${ico('book')}" alt="" />50종 도감 <span class="more">${S.seen.length} / 50 발견</span></div>
-        <div class="dex-grid">${dex}</div>
-        <div class="note" style="margin-top:10px">친구를 눌러 1→2→3단계 진화 모습을 미리 볼 수 있어요. 미리보기는 기록에 영향을 주지 않아요.</div>
-      </div>
-      <div class="foot">© 2026 서승혜 · All rights reserved</div>
+      ${d.workouts.length ? `<div class="card">
+        <div class="card-title"><img src="${ico('workout')}" alt="" />운동 <span class="more">${t.workoutMin}분 · ${t.workoutKcal}kcal</span></div>
+        ${d.workouts.slice().reverse().map(x => `<div class="log-item"><div class="nm">${esc(x.name)}<small>${x.min}분 · ${x.kcal}kcal</small></div><button class="del" data-act="delWorkout" data-at="${x.at}">✕</button></div>`).join('')}
+      </div>` : ''}
     `;
   }
 
@@ -569,35 +856,38 @@
         <div class="sheet-head"><h2>${esc(title)}</h2><button class="x" data-act="closeSheet" aria-label="닫기">✕</button></div>
         <div class="sheet-body">${body}</div>
       </div>`;
-    document.body.style.overflow = 'hidden';
+    document.body.classList.add('modal-open');
   }
   function closeSheet() {
     modal.hidden = true;
     modal.innerHTML = '';
-    document.body.style.overflow = '';
+    document.body.classList.remove('modal-open');
   }
 
   function weightSheet() {
-    const d = P.day();
+    const d = P.day(state.date);
     const last = P.lastWeight();
     openSheet('체중 기록', `
+      <div class="sheet-date">${dateLabel(state.date)}</div>
       <div class="card">
-        <div class="field"><label for="wIn">오늘 체중</label><input id="wIn" type="number" inputmode="decimal" step="0.1" min="25" max="200" placeholder="${last ? last.toFixed(1) : '55.0'}" value="${d.weight != null ? d.weight : ''}" /><span class="small muted">kg</span></div>
+        <div class="field"><label for="wIn">체중</label><input id="wIn" type="number" inputmode="decimal" step="0.1" min="25" max="200" placeholder="${last ? last.toFixed(1) : '55.0'}" value="${d.weight != null ? d.weight : ''}" /><span class="small muted">kg</span></div>
       </div>
       <button class="btn primary block" data-act="saveWeight" style="margin-top:10px">저장</button>
-      <div class="note center" style="margin-top:8px">아침 공복에 재면 가장 일정해요. 기록하면 펫이 경험치를 받아요.</div>
+      <div class="note center" style="margin-top:8px">아침 공복에 재면 가장 일정해요. 기록하면 친구가 경험치와 코인을 받아요.</div>
     `);
   }
 
   function conditionSheet() {
-    openSheet('오늘 컨디션', `
+    openSheet('컨디션 체크', `
+      <div class="sheet-date">${dateLabel(state.date)}</div>
       ${conditionHTML(false)}
-      <div class="note" style="margin-top:10px">체크한 내용은 운동 루틴 추천에 바로 반영돼요. 통증이 심하면 운동보다 진료를 먼저 생각해 주세요.</div>
+      <div class="note" style="margin-top:10px">체크한 내용은 그날의 운동 루틴 추천에 바로 반영돼요. 통증이 심하면 운동보다 진료를 먼저 생각해 주세요.</div>
     `);
   }
 
   function customFoodSheet() {
     openSheet('음식 직접 입력', `
+      <div class="sheet-date">${dateLabel(state.date)} 기록</div>
       <div class="card">
         <div class="field"><label>음식 이름</label><input id="cName" type="text" placeholder="예: 어머니표 미역국" /></div>
         <div class="field"><label>칼로리</label><input id="cKcal" type="number" inputmode="numeric" placeholder="0" /><span class="small muted">kcal</span></div>
@@ -620,6 +910,7 @@
         <div class="tiny muted" style="margin-top:4px">탄 ${f.carb}g · 단 ${f.protein}g · 지 ${f.fat}g</div>
       </div>`).join('');
     openSheet('사진 분석 결과', `
+      <div class="sheet-date">${dateLabel(state.date)} 기록</div>
       <div class="row" style="gap:6px;margin-bottom:9px"><img src="${ico('sparkle')}" alt="" style="width:16px;height:16px;image-rendering:pixelated" /><div class="small muted">AI 추정값이에요. 맞는지 확인하고 칼로리만 고쳐도 돼요.</div></div>
       ${items}
       ${result.note ? `<div class="note">${esc(result.note)}</div>` : ''}
@@ -634,20 +925,22 @@
     const seen = S.seen.includes(id);
     const album = S.album.filter(a => a.id === id);
     const cur = S.pet && S.pet.id === id;
+    const hab = window.habitatOf(id);
     const stages = [1, 2, 3].map(s => `
       <div class="stage-cell ${cur && P.petStage() === s ? 'now' : ''}">
         <img src="${petImg(id, s)}" alt="" />
-        <div class="lb">${['아기', '성장기', '완성체'][s - 1]}</div>
+        <div class="lb">${P.stageName(s)}</div>
       </div>`).join('');
     openSheet(p.ko, `
       <div class="stage-strip">${stages}</div>
-      <div class="note" style="margin-top:10px">${esc(p.blurb)}</div>
+      <div class="hab-strip"><img src="assets/img/hab-${hab.key}.webp" alt="" /><span>사는 곳 · ${esc(hab.label)}</span></div>
+      <div class="note" style="margin-top:8px">${esc(p.blurb)}</div>
       <div class="row" style="margin-top:9px;gap:5px">
         ${seen ? '<span class="pill mint">발견함</span>' : '<span class="pill">미발견</span>'}
         ${album.length ? '<span class="pill butter">졸업 ' + album.length + '회</span>' : ''}
         ${cur ? '<span class="pill pink">함께하는 중</span>' : ''}
       </div>
-      ${!S.pet ? `<button class="btn primary block" data-act="adopt" data-id="${id}" style="margin-top:12px">이 친구 입양하기</button>` : ''}
+      ${!S.pet ? `<button class="btn primary block" data-act="goFarm" style="margin-top:12px">농장 상점에서 친구 맞이하기</button>` : ''}
       <div class="note center" style="margin-top:9px">미리보기로 진화 모습을 봐도 경험치나 기록은 변하지 않아요.</div>
     `);
   }
@@ -657,19 +950,17 @@
     const pool = window.STARTERS.filter(id => !S.seen.includes(id));
     const base = (pool.length ? pool : window.STARTERS).slice();
     const picks = [];
-    while (picks.length < 3 && base.length) {
-      picks.push(base.splice(Math.floor(Math.random() * base.length), 1)[0]);
-    }
+    while (picks.length < 3 && base.length) picks.push(base.splice(Math.floor(Math.random() * base.length), 1)[0]);
     const cards = picks.map((id, i) => `
       <button class="onb-pet ${i === 0 ? 'on' : ''}" data-act="pickStarter" data-id="${id}">
         <img src="${thumb(id)}" alt="" /><div class="nm">${esc(P.petOf(id).ko)}</div>
       </button>`).join('');
-    openSheet('새 친구 입양', `
-      ${state.onboarding ? `<div class="onb-hero"><div class="logo">PAWS</div><div class="sub">50종 도트펫과 함께하는 생리주기 다이어트</div></div>` : ''}
-      <div class="small muted" style="margin-bottom:6px">마음에 드는 친구를 골라 주세요.</div>
+    openSheet('첫 친구 맞이', `
+      ${state.onboarding ? `<div class="onb-hero"><div class="logo">${esc(APP)}</div><div class="sub">${esc(CFG.tagline || '')}</div></div>` : ''}
+      <div class="small muted" style="margin-bottom:6px">마음에 드는 친구를 골라 주세요. 친구마다 사는 곳이 달라요.</div>
       <div class="onb-pets" id="adoptPicks">${cards}</div>
       <div class="field"><label for="petNick">이름</label><input id="petNick" type="text" maxlength="10" placeholder="예: 몽이" /></div>
-      <div class="field"><label for="onbStart">생리 시작일</label><input type="date" id="onbStart" value="${P.state.cycle.lastStart}" max="${P.todayISO()}" /></div>
+      <div class="field"><label for="onbStart">생리 시작일</label><input type="date" id="onbStart" value="${S.cycle.lastStart}" max="${P.todayISO()}" /></div>
       <div class="note" style="margin:6px 0 0">주기를 알면 오늘 단계에 맞는 칼로리와 운동을 골라드려요. 나중에 주기 탭에서 바꿀 수 있어요.</div>
       <div class="btn-row" style="margin-top:10px">
         <button class="btn" data-act="reroll">다른 친구</button>
@@ -678,6 +969,79 @@
       <div class="note center" style="margin-top:9px">기록할 때마다 경험치가 쌓여 아기 → 성장기 → 완성체로 자라요.</div>
     `);
     state.adoptPick = picks[0];
+  }
+
+  function workoutCustomSheet(prefill) {
+    const p = prefill || { name: '', min: 20, intensity: 'mid' };
+    state.customIntensity = p.intensity || 'mid';
+    const kcal = P.estimateKcal(p.min, state.customIntensity);
+    openSheet('운동 직접 입력', `
+      <div class="sheet-date">${dateLabel(state.date)} 기록</div>
+      <div class="card">
+        <div class="field"><label for="cwName">운동 이름</label><input id="cwName" type="text" maxlength="20" placeholder="예: 계단 오르내리기" value="${esc(p.name)}" /></div>
+        <div class="field"><label for="cwMin">운동 시간</label><input id="cwMin" type="number" inputmode="numeric" min="1" max="240" value="${p.min}" /><span class="small muted">분</span></div>
+        <div class="field"><label>강도</label>
+          <div class="seg mini" id="cwInt">
+            <button class="${state.customIntensity === 'low' ? 'on' : ''}" data-act="customInt" data-key="low">가볍게</button>
+            <button class="${state.customIntensity === 'mid' ? 'on' : ''}" data-act="customInt" data-key="mid">보통</button>
+            <button class="${state.customIntensity === 'high' ? 'on' : ''}" data-act="customInt" data-key="high">힘들게</button>
+          </div>
+        </div>
+        <div class="kcal-preview"><span id="cwKcal">약 ${kcal}</span> <small>kcal</small><em>체중 ${(P.lastWeight() || 55).toFixed(1)}kg 기준</em></div>
+      </div>
+      <button class="btn primary block" data-act="saveCustomWorkout" style="margin-top:10px">이 운동 기록하기</button>
+      <div class="note center" style="margin-top:8px">강도와 시간으로 소모 칼로리를 계산해 기록해요.</div>
+    `);
+  }
+
+  function daySheet(dateIso) {
+    const t = P.totals(dateIso);
+    const meta = P.dateMeta(dateIso);
+    const d = P.day(dateIso);
+    openSheet(dateLabel(dateIso), `
+      <div class="sheet-date">${dayTag(dateIso) || ''} ${meta.phase ? '· ' + meta.phase.label + ' ' + meta.cd + '일차' : ''}</div>
+      <div class="card day-sum">
+        <div class="day-sum-row"><span>섭취</span><b>${fmt(t.kcal)}kcal</b></div>
+        <div class="day-sum-row"><span>물</span><b>${t.water}ml</b></div>
+        <div class="day-sum-row"><span>운동</span><b>${t.workoutMin}분 · ${t.workoutKcal}kcal</b></div>
+        <div class="day-sum-row"><span>체중</span><b>${d.weight != null ? d.weight.toFixed(1) + 'kg' : '-'}</b></div>
+        <div class="day-sum-row"><span>기록</span><b>${d.foods.length}끼 · ${d.workouts.length}운동</b></div>
+      </div>
+      <div class="btn-row" style="margin-top:10px">
+        <button class="btn primary" data-act="dayGoFood">식단 기록</button>
+        <button class="btn mint" data-act="dayGoWorkout">운동</button>
+      </div>
+      <div class="btn-row" style="margin-top:7px">
+        <button class="btn" data-act="dayWeight">체중</button>
+        <button class="btn" data-act="dayCondition">컨디션</button>
+      </div>
+      <div class="note center" style="margin-top:9px">이 날짜로 이동해서 기록·수정할 수 있어요.</div>
+    `);
+  }
+
+  function playEvolution() {
+    const pet = P.state.pet;
+    if (!pet) return;
+    const stage = P.petStage();
+    const el = document.createElement('div');
+    el.className = 'evo-root';
+    el.id = 'evoRoot';
+    el.innerHTML = `
+      <div class="evo-flash"></div>
+      <div class="evo-card">
+        <div class="evo-kicker">새로운 모습</div>
+        <div class="evo-title">진화!</div>
+        <div class="evo-pet"><img src="${petImg(pet.id, stage)}" alt="" /><span class="evo-stars">✦ ✦ ✦</span></div>
+        <div class="evo-stage">${P.stageName(stage)}가 되었어요</div>
+        <div class="evo-note">${stage === 3 ? '완성체가 되어 농장에 빛이 나요' : '몸집과 장식이 자랐어요. 더 키워볼까요?'}</div>
+        <button class="btn primary block" data-act="closeEvo">좋아!</button>
+      </div>`;
+    document.body.appendChild(el);
+    state.evo = el;
+    setTimeout(() => closeEvo(), 3600);
+  }
+  function closeEvo() {
+    if (state.evo) { state.evo.remove(); state.evo = null; }
   }
 
   function settingsSheet() {
@@ -717,7 +1081,7 @@
         <button class="btn ghost block sm" data-act="reset" style="margin-top:10px;color:var(--pink-ink)">모든 기록 초기화</button>
       </div>
 
-      <div class="note center">PAWS v1.0 · 생리주기 다이어트 펫 다이어리<br/>© 2026 서승혜 · All rights reserved</div>
+      <div class="note center">${esc(APP)} v${esc(CFG.version || '2.0')} · ${esc(CFG.tagline || '')}<br/>${esc(CFG.copyright || '')}</div>
     `);
   }
 
@@ -740,8 +1104,21 @@
   }
 
   function startRoutine(id) {
-    const r = window.ROUTINES.find(x => x.id === id);
+    const r = (window.ROUTINES || []).find(x => x.id === id);
     if (!r) return;
+    if (state.date !== P.todayISO()) {
+      const total = r.kcal;
+      openSheet('이 날짜로 기록', `
+        <div class="sheet-date">${dateLabel(state.date)}</div>
+        <div class="card center">
+          <div class="bold" style="font-size:13px">${esc(r.name)}</div>
+          <div class="small muted" style="margin-top:4px">${r.min}분 · ${total}kcal</div>
+        </div>
+        <button class="btn primary block" data-act="logPastRoutine" data-id="${r.id}" style="margin-top:10px">이 날 운동으로 기록</button>
+        <div class="note center" style="margin-top:8px">타이머는 오늘 날짜에서만 돌아가요.</div>
+      `);
+      return;
+    }
     const total = r.steps.reduce((a, s) => a + s[1], 0);
     state.timer = { r, i: 0, left: r.steps[0][1], total, elapsed: 0, paused: false, id: null, done: false };
     paintTimer();
@@ -767,8 +1144,8 @@
             <div class="small muted">${esc(t.r.name)}</div>
             <div class="sum">
               <div>소모 칼로리<b>${t.kcal}kcal</b></div>
-              <div>펫 경험치<b>+${t.exp}</b></div>
-              <div>운동 시간<b>${t.r.min}분</b></div>
+              <div>친구 경험치<b>+${t.exp}</b></div>
+              <div>코인<b>+${t.coins || 0}</b></div>
             </div>
             <button class="btn primary block" data-act="closeTimer">기록 확인하기</button>
           </div>
@@ -793,7 +1170,7 @@
               <circle class="ring-bg" cx="93" cy="93" r="80"></circle>
               <circle class="ring-fg" cx="93" cy="93" r="80" style="stroke-dasharray:${C.toFixed(1)};stroke-dashoffset:${(C * (1 - pct)).toFixed(1)}"></circle>
             </svg>
-            <div class="ring-time"><div class="t">${mmss(t.paused ? t.left : t.left)}</div><div class="s">${t.paused ? '일시정지' : '남은 시간'}</div></div>
+            <div class="ring-time"><div class="t">${mmss(t.left)}</div><div class="s">${t.paused ? '일시정지' : '남은 시간'}</div></div>
           </div>
           <div class="timer-ctrls">
             <button class="btn" data-act="pauseTimer">${t.paused ? '계속하기' : '일시정지'}</button>
@@ -831,8 +1208,8 @@
     const t = state.timer;
     t.done = true;
     clearInterval(t.id);
-    const res = P.completeWorkout(t.r, 1);
-    t.kcal = res.kcal; t.exp = res.exp;
+    const res = P.completeWorkout(t.r, 1, P.todayISO());
+    t.kcal = res.kcal; t.exp = res.exp; t.coins = res.coins;
     paintTimer();
     beep(920);
   }
@@ -843,8 +1220,8 @@
     clearInterval(t.id);
     const ratio = t.total ? t.elapsed / t.total : 0;
     if (ratio >= 0.2) {
-      const res = P.completeWorkout(t.r, ratio);
-      toast(Math.round(ratio * 100) + '% 진행한 만큼 기록했어요 · ' + res.kcal + 'kcal');
+      const res = P.completeWorkout(t.r, ratio, P.todayISO());
+      toast(Math.round(ratio * 100) + '% 진행한 만큼 기록했어요 · ' + res.kcal + 'kcal' + coinGain(res.coins));
       closeTimer(true);
     } else {
       closeTimer(true);
@@ -857,7 +1234,7 @@
     if (root) root.remove();
     state.timer = null;
     render();
-    if (!silent) toast('운동 기록 완료! 펫이 기뻐해요');
+    if (!silent) toast('운동 기록 완료! 친구가 기뻐해요');
   }
 
   /* ── 사진 분석 ─────────────────────────────────────── */
@@ -871,8 +1248,8 @@
     } catch (e) {
       const msg = e && e.code === 'NO_KEY' ? '키를 먼저 저장해 주세요'
         : e && (e.status === 400 || e.status === 403) ? '키가 올바르지 않아요. 설정에서 다시 확인해 주세요'
-        : e && e.status === 429 ? '오늘 무료 사용량을 넘었어요. 잠시 뒤 다시 시도해 주세요'
-        : '분석하지 못했어요. 다른 사진으로 시도하거나 직접 입력해 주세요';
+          : e && e.status === 429 ? '오늘 무료 사용량을 넘었어요. 잠시 뒤 다시 시도해 주세요'
+            : '분석하지 못했어요. 다른 사진으로 시도하거나 직접 입력해 주세요';
       toast(msg);
     }
   }
@@ -910,9 +1287,53 @@
         const box = document.getElementById('foodResults');
         if (box) box.innerHTML = foodResults();
       });
-      search.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') e.preventDefault();
+      search.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+    }
+    const wsearch = document.getElementById('workoutSearch');
+    if (wsearch) {
+      wsearch.addEventListener('input', (e) => {
+        state.search = e.target.value;
+        const q = state.search.trim();
+        const hits = searchRoutines(q).slice(0, 12);
+        const box = document.getElementById('workoutResults');
+        if (box) {
+          box.innerHTML = q
+            ? `<div class="search-results ws">${hits.map(r => routineRow(r)).join('') || `<div class="empty">'${esc(q)}'와 맞는 운동이 없어요. 직접 입력으로 기록해 보세요.</div>`}</div>`
+            : '';
+        }
       });
+      wsearch.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+    }
+    const cwMin = document.getElementById('cwMin');
+    if (cwMin) {
+      const upd = () => {
+        const out = document.getElementById('cwKcal');
+        if (out) out.textContent = '약 ' + P.estimateKcal(parseFloat(cwMin.value) || 0, state.customIntensity);
+      };
+      cwMin.addEventListener('input', upd);
+    }
+    const profName = document.getElementById('profName');
+    if (profName) {
+      profName.addEventListener('change', () => {
+        P.state.profile.name = profName.value.trim();
+        P.save();
+        toast('이름을 저장했어요');
+      });
+    }
+    const dateInput = document.getElementById('dateInput');
+    if (dateInput) {
+      const apply = () => {
+        if (!dateInput.value) return;
+        const v = P.normDate(dateInput.value);
+        if (v !== dateInput.value) {
+          dateInput.value = v;
+          toast('오늘 이후 날짜는 기록할 수 없어요');
+        }
+        state.date = v;
+        render();
+      };
+      dateInput.addEventListener('change', apply);
+      dateInput.addEventListener('input', apply);
     }
     const photo = document.getElementById('photoInput');
     if (photo) {
@@ -934,7 +1355,7 @@
             closeSheet();
             render();
             toast('백업을 불러왔어요');
-          } catch (err) { toast('불러오지 못했어요. PAWS 백업 파일인지 확인해 주세요'); }
+          } catch (err) { toast('불러오지 못했어요. 포미빗 백업 파일인지 확인해 주세요'); }
         };
         r.readAsText(f);
       });
@@ -953,11 +1374,20 @@
     switch (act) {
       case 'closeSheet': closeSheet(); break;
       case 'navCycle': nav('cycle'); break;
-      case 'goFood': state.tab = 'food'; document.querySelectorAll('.tab').forEach(b => b.classList.toggle('is-on', b.dataset.nav === 'food')); render(); break;
-      case 'goWorkout': state.tab = 'workout'; document.querySelectorAll('.tab').forEach(b => b.classList.toggle('is-on', b.dataset.nav === 'workout')); render(); break;
+      case 'goFood': nav('food'); break;
+      case 'goWorkout': nav('workout'); break;
+      case 'goFarm': nav('farm'); break;
 
-      case 'water': { const r = P.addWater(200); render(); expResult(r); toast('물 200ml 추가'); break; }
-      case 'waterMinus': { P.addWater(-200); P.save(); render(); break; }
+      case 'datePrev': setDate(P.addDays(state.date, -1)); break;
+      case 'dateNext': if (state.date < P.todayISO()) setDate(P.addDays(state.date, 1)); break;
+      case 'dateToday': setDate(P.todayISO()); toast('오늘로 돌아왔어요'); break;
+
+      case 'water': {
+        const r = P.addWater(200, state.date);
+        render(); expResult(r); toast('물 200ml 추가' + coinGain(r.coins));
+        break;
+      }
+      case 'waterMinus': { P.addWater(-200, state.date); render(); break; }
 
       case 'petTap': {
         const pet = S.pet; if (!pet) break;
@@ -989,14 +1419,14 @@
       case 'saveWeight': {
         const v = parseFloat((document.getElementById('wIn') || {}).value);
         if (!v || v < 25 || v > 200) { toast('체중을 정확히 입력해 주세요'); break; }
-        const r = P.setWeight(Math.round(v * 10) / 10);
-        closeSheet(); render(); expResult(r); toast('체중 ' + v.toFixed(1) + 'kg 저장');
+        const r = P.setWeight(Math.round(v * 10) / 10, state.date);
+        closeSheet(); render(); expResult(r); toast('체중 ' + v.toFixed(1) + 'kg 저장' + coinGain(r.coins));
         break;
       }
 
       case 'toggleSym': {
         const key = el.dataset.key;
-        const c = P.day().condition;
+        const c = P.day(state.date).condition;
         c.symptoms = c.symptoms.includes(key) ? c.symptoms.filter(x => x !== key) : c.symptoms.concat(key);
         P.save();
         if (modal.hidden) render(); else conditionSheet();
@@ -1004,21 +1434,47 @@
       }
       case 'toggleArea': {
         const key = el.dataset.key;
-        const c = P.day().condition;
+        const c = P.day(state.date).condition;
         c.areas = c.areas.includes(key) ? c.areas.filter(x => x !== key) : c.areas.concat(key);
         P.save();
         if (modal.hidden) render(); else conditionSheet();
         break;
       }
       case 'saveCondition': {
-        const c = P.day().condition;
-        const r = P.setCondition(c.symptoms, c.areas);
-        closeSheet(); render(); expResult(r); toast('오늘 컨디션을 저장했어요');
+        const c = P.day(state.date).condition;
+        const r = P.setCondition(c.symptoms, c.areas, state.date);
+        closeSheet(); render(); expResult(r); toast('컨디션을 저장했어요' + coinGain(r.coins));
         break;
       }
 
-      case 'catFilter': state.cat = el.dataset.key; render(); break;
+      case 'catFilter': state.cat = el.dataset.key; render(true); break;
+      case 'favRoutine': {
+        const on = P.toggleFav(el.dataset.key);
+        render(true);
+        toast(on ? '즐겨찾기에 담았어요 ★' : '즐겨찾기에서 뺐어요');
+        break;
+      }
+      case 'chipWorkout': {
+        const w = P.findWorkout(el.dataset.key);
+        if (!w) break;
+        if (w.kind === 'routine') {
+          startRoutine(w.routine.id);
+        } else {
+          const res = P.recordWorkoutEntry({ id: w.custom.id, key: w.key, kind: 'custom', name: w.name, min: w.min, kcal: w.kcal, intensity: w.custom.intensity }, state.date);
+          render(); expResult(res);
+          toast(w.name + ' ' + w.kcal + 'kcal 기록' + coinGain(res.coins));
+        }
+        break;
+      }
       case 'startRoutine': startRoutine(el.dataset.id); break;
+      case 'logPastRoutine': {
+        const r = (window.ROUTINES || []).find(x => x.id === el.dataset.id);
+        if (!r) break;
+        const res = P.completeWorkout(r, 1, state.date);
+        closeSheet(); render(); expResult(res);
+        toast(r.name + ' 기록 · ' + res.kcal + 'kcal' + coinGain(res.coins));
+        break;
+      }
       case 'pauseTimer': { const t = state.timer; if (t) { t.paused = !t.paused; paintTimer(); } break; }
       case 'nextStep': {
         const t = state.timer; if (!t || t.done) break;
@@ -1030,8 +1486,60 @@
       case 'stopTimer': stopTimer(); break;
       case 'closeTimer': closeTimer(false); break;
 
+      case 'customWorkout': workoutCustomSheet(null); break;
+      case 'customInt': {
+        state.customIntensity = el.dataset.key;
+        const box = document.getElementById('cwInt');
+        if (box) box.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.key === state.customIntensity));
+        const min = parseFloat((document.getElementById('cwMin') || {}).value) || 0;
+        const out = document.getElementById('cwKcal');
+        if (out) out.textContent = '약 ' + P.estimateKcal(min, state.customIntensity);
+        break;
+      }
+      case 'saveCustomWorkout': {
+        const name = ((document.getElementById('cwName') || {}).value || '').trim();
+        const min = parseFloat((document.getElementById('cwMin') || {}).value);
+        if (!name) { toast('운동 이름을 입력해 주세요'); break; }
+        if (!min || min < 1) { toast('운동 시간을 1분 이상 입력해 주세요'); break; }
+        const item = P.addCustom(name, min, state.customIntensity);
+        const res = P.recordWorkoutEntry({ id: item.id, key: 'c:' + item.id, kind: 'custom', name: item.name, min: item.min, kcal: item.kcal, intensity: item.intensity }, state.date);
+        closeSheet(); render(); expResult(res);
+        toast(item.name + ' ' + item.kcal + 'kcal 기록' + coinGain(res.coins));
+        break;
+      }
+      case 'delWorkout': P.removeWorkout(Number(el.dataset.at), state.date); render(); toast('운동 기록을 지웠어요'); break;
+
       case 'calPrev': state.cycleCursor = new Date(state.cycleCursor.getFullYear(), state.cycleCursor.getMonth() - 1, 1); render(); break;
-      case 'calNext': state.cycleCursor = new Date(state.cycleCursor.getFullYear(), state.cycleCursor.getMonth() + 1, 1); render(); break;
+      case 'calNext': {
+        const now = new Date();
+        const next = new Date(state.cycleCursor.getFullYear(), state.cycleCursor.getMonth() + 1, 1);
+        if (next.getFullYear() > now.getFullYear() || (next.getFullYear() === now.getFullYear() && next.getMonth() > now.getMonth())) break;
+        state.cycleCursor = next; render(); break;
+      }
+      case 'calDay': daySheet(el.dataset.date); break;
+      default: break;
+    }
+  });
+
+  /* 캘린더에서 고른 날짜를 모달 버튼이 이어받도록 */
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-act]');
+    if (!el) return;
+    const act = el.dataset.act;
+    if (act === 'calDay') { window.__dayPick = el.dataset.date; return; }
+    if (!window.__dayPick) return;
+    if (act === 'dayGoFood') { state.date = P.normDate(window.__dayPick); closeSheet(); nav('food'); }
+    else if (act === 'dayGoWorkout') { state.date = P.normDate(window.__dayPick); closeSheet(); nav('workout'); }
+    else if (act === 'dayWeight') { state.date = P.normDate(window.__dayPick); weightSheet(); }
+    else if (act === 'dayCondition') { state.date = P.normDate(window.__dayPick); conditionSheet(); }
+  }, true);
+
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-act]');
+    if (!el) return;
+    const act = el.dataset.act;
+    const S = P.state;
+    switch (act) {
       case 'cycleLen': {
         S.cycle.cycleLen = Math.min(45, Math.max(15, S.cycle.cycleLen + Number(el.dataset.delta)));
         P.save(); render(); break;
@@ -1042,15 +1550,20 @@
       }
       case 'baseKcal': {
         S.profile.baseKcal = Math.min(3000, Math.max(1000, S.profile.baseKcal + Number(el.dataset.delta)));
-        P.save(); render(); toast('목표 ' + fmt(S.profile.baseKcal) + 'kcal');
+        P.save();
+        if (!modal.hidden) settingsSheet(); else render();
+        toast('목표 ' + fmt(S.profile.baseKcal) + 'kcal');
         break;
       }
       case 'waterGoal': {
         S.goal.water = Math.min(4000, Math.max(600, S.goal.water + Number(el.dataset.delta)));
-        P.save(); render(); break;
+        P.save();
+        if (!modal.hidden) settingsSheet(); else render();
+        break;
       }
       case 'periodToday': {
-        S.cycle.lastStart = P.todayISO(); P.save(); render(); toast('오늘부터 새 주기로 계산해요');
+        const r = P.setCycleStart(P.todayISO());
+        render(); toast('오늘부터 새 주기로 계산해요' + coinGain(r.coins));
         break;
       }
 
@@ -1058,12 +1571,12 @@
         const r = P.recordFood({
           name: el.dataset.name, serving: el.dataset.serving,
           kcal: +el.dataset.kcal, carb: +el.dataset.carb, protein: +el.dataset.protein, fat: +el.dataset.fat
-        });
+        }, state.date);
         state.foodQuery = '';
-        render(); expResult(r); toast(el.dataset.name + ' ' + el.dataset.kcal + 'kcal 기록');
+        render(); expResult(r); toast(el.dataset.name + ' ' + el.dataset.kcal + 'kcal 기록' + coinGain(r.coins));
         break;
       }
-      case 'delFood': P.removeFood(Number(el.dataset.at)); render(); toast('기록을 지웠어요'); break;
+      case 'delFood': P.removeFood(Number(el.dataset.at), state.date); render(); toast('기록을 지웠어요'); break;
       case 'customFood': customFoodSheet(); break;
       case 'saveCustomFood': {
         const name = (document.getElementById('cName') || {}).value;
@@ -1075,8 +1588,8 @@
           carb: Math.round(parseFloat((document.getElementById('cCarb') || {}).value) || 0),
           protein: Math.round(parseFloat((document.getElementById('cProtein') || {}).value) || 0),
           fat: Math.round(parseFloat((document.getElementById('cFat') || {}).value) || 0)
-        });
-        closeSheet(); render(); expResult(r); toast('기록에 추가했어요');
+        }, state.date);
+        closeSheet(); render(); expResult(r); toast('기록에 추가했어요' + coinGain(r.coins));
         break;
       }
       case 'pickPhoto': {
@@ -1087,23 +1600,21 @@
       }
       case 'savePhotoFoods': {
         const res = state.pendingPhoto; if (!res) break;
+        let coins = 0;
         res.foods.forEach((f, i) => {
           const v = parseFloat((document.getElementById('pk' + i) || {}).value);
           const kcal = Number.isFinite(v) ? Math.round(v) : f.kcal;
-          P.recordFood({ name: f.name, serving: f.serving, kcal, carb: f.carb, protein: f.protein, fat: f.fat });
+          const r = P.recordFood({ name: f.name, serving: f.serving, kcal, carb: f.carb, protein: f.protein, fat: f.fat }, state.date);
+          coins += (r.coins || 0);
         });
         state.pendingPhoto = null;
-        closeSheet(); render(); toast(res.foods.length + '개 음식을 기록했어요');
+        closeSheet(); render(); toast(res.foods.length + '개 음식을 기록했어요' + coinGain(coins));
         break;
       }
 
       case 'petDetail': petDetailSheet(el.dataset.id); break;
       case 'openAdopt': state.onboarding = !S.pet && S.seen.length === 0; adoptSheet(); break;
-      case 'adopt': {
-        P.adopt(el.dataset.id, '');
-        closeSheet(); render(); toast('새 친구와 함께 시작해요!');
-        break;
-      }
+      case 'adopt': P.adopt(el.dataset.id, ''); closeSheet(); render(); toast('새 친구와 함께 시작해요!'); break;
       case 'pickStarter': {
         state.adoptPick = el.dataset.id;
         document.querySelectorAll('#adoptPicks .onb-pet').forEach(b => b.classList.toggle('on', b.dataset.id === state.adoptPick));
@@ -1123,7 +1634,7 @@
       case 'confirmAdopt': {
         const nick = ((document.getElementById('petNick') || {}).value || '').trim();
         const start = (document.getElementById('onbStart') || {}).value;
-        if (start) { S.cycle.lastStart = start; }
+        if (start) P.setCycleStart(start); else P.save();
         P.adopt(state.adoptPick, nick);
         closeSheet(); render();
         toast(nick ? nick + '와 함께 시작해요!' : '새 친구와 함께 시작해요!');
@@ -1132,10 +1643,34 @@
       case 'graduate': {
         if (!P.canGraduate()) { toast('Lv.10이 되면 졸업할 수 있어요'); break; }
         if (!confirm('졸업 앨범에 남기고 새 친구를 맞이할까요?\n기록과 함께한 날은 앨범에 남아요.')) break;
-        P.graduate(); render(); nav('book'); toast('졸업 앨범에 남겼어요 🎓');
+        P.graduate(); render(); nav('farm'); toast('졸업 앨범에 남겼어요 🎓' + coinGain((CFG.coin && CFG.coin.graduate) || 200));
         break;
       }
 
+      case 'farmTab': state.farmTab = el.dataset.key; render(true); break;
+      case 'buyPet': {
+        const pet = P.shopLineup().find(x => x.id === el.dataset.id);
+        if (!pet) break;
+        const petInfo = P.petOf(pet.id);
+        if (S.coins < pet.price) { toast('코인이 ' + (pet.price - S.coins) + '개 부족해요'); break; }
+        const msg = S.pet
+          ? '지금 키우는 ' + petName() + '는 떠나보내고 ' + petInfo.ko + '를 ' + pet.price + '코인으로 맞이할까요?\n지금 친구는 앨범에 남지 않아요.'
+          : petInfo.ko + '를 ' + pet.price + '코인으로 맞이할까요?';
+        if (!confirm(msg)) break;
+        const res = P.adoptWithCoins(pet.id, pet.price);
+        if (!res.ok) { toast('코인이 부족해요'); break; }
+        render(); toast(petInfo.ko + '와 함께하게 됐어요! 새 서식지로 이동했어요');
+        break;
+      }
+      case 'resetPet': {
+        if (!confirm(petName() + '를 아기(1단계)로 되돌릴까요?\n기록과 앨범은 그대로 남아요.')) break;
+        const res = P.resetPet();
+        if (!res.ok) { toast(res.reason === 'coins' ? '코인이 부족해요' : '지금은 되돌릴 친구가 없어요'); break; }
+        render(); toast('아기 시절로 돌아갔어요. 다시 키워봐요!');
+        break;
+      }
+
+      case 'closeEvo': closeEvo(); break;
       case 'settings': settingsSheet(); break;
       case 'saveKey': {
         const v = ((document.getElementById('gKey') || {}).value || '').trim();
@@ -1148,7 +1683,7 @@
         const blob = new Blob([P.exportJSON()], { type: 'application/json' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = 'paws-backup-' + P.todayISO() + '.json';
+        a.download = 'pomibit-backup-' + P.todayISO() + '.json';
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 3000);
         toast('백업 파일을 저장했어요');
@@ -1156,7 +1691,7 @@
       }
       case 'import': { const i = document.getElementById('importInput'); if (i) i.click(); break; }
       case 'reset': {
-        if (!confirm('모든 기록·펫·앨범을 지울까요?\n되돌릴 수 없어요. 먼저 JSON으로 백업해 두는 걸 권해요.')) break;
+        if (!confirm('모든 기록·친구·앨범·코인을 지울까요?\n되돌릴 수 없어요. 먼저 JSON으로 백업해 두는 걸 권해요.')) break;
         P.reset(); closeSheet(); nav('home'); toast('처음 상태로 돌아갔어요');
         break;
       }
@@ -1168,23 +1703,27 @@
     const el = e.target;
     if (el.dataset && el.dataset.change === 'lastStart') {
       if (el.value) {
-        P.state.cycle.lastStart = el.value;
-        P.save(); render(); toast('주기 시작일을 바꿨어요');
+        const r = P.setCycleStart(el.value);
+        render(); toast('주기 시작일을 바꿨어요' + coinGain(r.coins));
       }
     }
   });
 
   document.getElementById('btnSettings').addEventListener('click', () => settingsSheet());
-  document.getElementById('streakChip').addEventListener('click', () => {
-    toast(P.streak() ? '오늘까지 ' + P.streak() + '일 연속 기록 중이에요!' : '오늘 첫 기록을 남겨보세요');
-  });
 
   /* ── 시작 ───────────────────────────────────────────── */
+  /* 헤더·타이틀도 APP_CONFIG 한 곳에서 */
+  const brandWord = document.getElementById('brandWord');
+  const brandSub = document.getElementById('brandSub');
+  if (brandWord) brandWord.textContent = APP;
+  if (brandSub) brandSub.textContent = CFG.en || '';
+  if (CFG.title) document.title = CFG.title;
   P.petTick();
+  paintTabs();
   render();
   if (!P.state.pet && P.state.seen.length === 0) {
     state.onboarding = true;
     setTimeout(() => adoptSheet(), 320);
   }
-  setInterval(() => { P.petTick(); updateStreak(); }, 60000);
+  setInterval(() => { P.petTick(); updateTop(); }, 60000);
 })();
