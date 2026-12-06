@@ -669,7 +669,7 @@
       <div class="small muted" style="margin-bottom:6px">마음에 드는 친구를 골라 주세요.</div>
       <div class="onb-pets" id="adoptPicks">${cards}</div>
       <div class="field"><label for="petNick">이름</label><input id="petNick" type="text" maxlength="10" placeholder="예: 몽이" /></div>
-      <div class="field"><label for="onbStart">마지막 생리 시작일</label><input type="date" id="onbStart" value="${P.state.cycle.lastStart}" max="${P.todayISO()}" /></div>
+      <div class="field"><label for="onbStart">생리 시작일</label><input type="date" id="onbStart" value="${P.state.cycle.lastStart}" max="${P.todayISO()}" /></div>
       <div class="note" style="margin:6px 0 0">주기를 알면 오늘 단계에 맞는 칼로리와 운동을 골라드려요. 나중에 주기 탭에서 바꿀 수 있어요.</div>
       <div class="btn-row" style="margin-top:10px">
         <button class="btn" data-act="reroll">다른 친구</button>

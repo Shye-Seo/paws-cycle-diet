@@ -232,7 +232,7 @@ input::placeholder { color: #b9a696; }
   flex: 1; height: 7px; background: rgba(255, 253, 248, .8);
   border: 1px solid var(--line-2); border-radius: 4px; overflow: hidden;
 }
-.meter-fill { height: 100%; border-radius: 2px; transition: width .4s; }
+.meter-fill { display: block; height: 100%; border-radius: 2px; transition: width .4s; }
 .meter-fill.hunger { background: var(--butter-2); }
 .meter-fill.happy { background: var(--pink-2); }
 .heart-pop {

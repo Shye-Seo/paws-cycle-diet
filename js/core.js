@@ -187,9 +187,13 @@
   }
   function addWater(ml) {
     const d = day();
-    d.water = Math.max(0, (d.water || 0) + (ml || 200));
-    if (S.pet) S.pet.happy = Math.min(100, (S.pet.happy ?? 60) + 1);
-    const r = addExp(3);
+    const amount = ml == null ? 200 : ml;
+    d.water = Math.max(0, (d.water || 0) + amount);
+    let r = { levelUp: false };
+    if (amount > 0) {
+      if (S.pet) S.pet.happy = Math.min(100, (S.pet.happy ?? 60) + 1);
+      r = addExp(3);
+    }
     save();
     return r;
   }
