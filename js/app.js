@@ -61,6 +61,21 @@
     return pet.nick || P.petOf(pet.id).ko;
   }
   function coinGain(n) { return n > 0 ? ' · +' + n + '코인' : ''; }
+  const CAP_TEXT = {
+    food: '오늘 식단 코인은 모두 받았어요',
+    water: '오늘 물 코인은 모두 받았어요',
+    workout: '오늘 운동 코인은 모두 받았어요',
+    weight: '오늘 체중 코인은 이미 받았어요',
+    condition: '오늘 컨디션 코인은 이미 받았어요',
+    cycle: '오늘 생리주기 코인은 이미 받았어요'
+  };
+  /* 코인 안내 — 1일 상한에 닿았으면 이유를 짧게 덧붙입니다 */
+  function coinNote(r) {
+    if (!r) return '';
+    if (r.capped) return (r.coins > 0 ? coinGain(r.coins) : '') + ' · ' + (CAP_TEXT[r.coinKind] || '오늘 코인은 모두 받았어요');
+    return coinGain(r.coins);
+  }
+  function firstAdoptState(S) { return !S.pet && S.seen.length === 0 && S.album.length === 0; }
 
   function expResult(r) {
     if (!r) return;
@@ -147,6 +162,7 @@
     const stage = pet ? P.petStage() : 1;
     const lv = pet ? P.levelOf(pet.exp) : 1;
     const name = pet ? petName() : '';
+    const firstAdopt = firstAdoptState(S);
 
     const body = pet ? `
         <div class="bubble">${esc(bubbleText(date))}</div>
@@ -165,7 +181,7 @@
         <div class="scene-empty">
           <div class="big">아직 농장이 비어 있어요</div>
           <div class="small muted">50종 중 한 친구를 맞이하면<br/>기록할 때마다 같이 자라요.</div>
-          <button class="btn primary" data-act="goFarm">친구 맞이하기</button>
+          <button class="btn primary" data-act="${firstAdopt ? 'openAdopt' : 'goFarm'}">${firstAdopt ? '🎲 친구 3마리 보기' : '친구 맞이하기'}</button>
         </div>`;
 
     return `
@@ -327,6 +343,7 @@
 
   function shopHTML() {
     const S = P.state;
+    if (firstAdoptState(S)) return firstAdoptShopHTML();
     const lineup = P.shopLineup();
     const resetPrice = (CFG.shop && CFG.shop.reset) || 70;
     const pet = S.pet;
@@ -379,19 +396,42 @@
       </div>
 
       <div class="card coin-guide">
+        ${coinGuideBody()}
+      </div>`;
+  }
+
+  /* 첫 입양 전 — 코인 상점 대신 50종 중 3마리 무료 맞이하기 */
+  function firstAdoptShopHTML() {
+    return `
+      <div class="card first-adopt-card">
+        <div class="card-title"><img src="${ico('sparkle')}" alt="" />첫 친구 맞이 <span class="more">무료</span></div>
+        <div class="small muted" style="line-height:1.55">아직 농장이 비어 있어요. <b>50종 중 3마리</b>를 계속 새로 보여드릴게요. 마음에 드는 친구를 고르면 코인 없이 바로 함께 지내요.</div>
+        <button class="btn primary block" style="margin-top:10px" data-act="openAdopt">🎲 친구 3마리 보기</button>
+        <div class="note" style="margin-top:8px">첫 친구를 맞이한 뒤부터는 매일 자정에 바뀌는 상점에서 코인으로 새 친구를 맞이해요.</div>
+      </div>
+
+      <div class="card coin-guide">
+        ${coinGuideBody()}
+      </div>`;
+  }
+
+  function coinGuideBody() {
+    const C = CFG.coin || {};
+    const cap = P.COIN_CAP || {};
+    const row = (label, coin, limit) => `<span>${label} <b>+${coin}</b><i>${limit}</i></span>`;
+    return `
         <div class="card-title"><img src="${ico('coin')}" alt="" />코인 모으는 법</div>
         <div class="coin-rows">
-          <span>식단 기록 <b>+${CFG.coin.food}</b></span>
-          <span>물 200ml <b>+${CFG.coin.water}</b></span>
-          <span>운동 완료 <b>+${CFG.coin.workout}</b></span>
-          <span>컨디션 저장 <b>+${CFG.coin.condition}</b></span>
-          <span>체중 기록 <b>+${CFG.coin.weight}</b></span>
-          <span>생리주기 기록 <b>+${CFG.coin.cycle}</b></span>
-          <span>새 모습 진화 <b>+${CFG.coin.stage}</b></span>
-          <span>졸업 <b>+${CFG.coin.graduate}</b></span>
+          ${row('식단 기록', C.food, '하루 ' + cap.food + '회')}
+          ${row('물 200ml', C.water, '하루 ' + cap.water + '잔')}
+          ${row('운동 완료', C.workout, '하루 ' + cap.workout + '회')}
+          ${row('체중 기록', C.weight, '하루 1회')}
+          ${row('컨디션 저장', C.condition, '하루 1회')}
+          ${row('생리주기 기록', C.cycle, '하루 1회')}
+          <span>새 모습 진화 <b>+${C.stage}</b><i>단계마다</i></span>
+          <span>졸업 <b>+${C.graduate}</b><i>한 번</i></span>
         </div>
-        <div class="note" style="margin-top:8px">오늘 모은 코인 <b>+${fmt(Math.max(0, P.coinsToday()))}</b> · 상점 가격은 매일 같아요(첫 번째 친구가 가장 싸요).</div>
-      </div>`;
+        <div class="note" style="margin-top:8px">같은 날 여러 번 기록해도 위 횟수까지만 코인이 쌓여요. 기록 자체는 계속할 수 있어요.<br/>오늘 모은 코인 <b>+${fmt(Math.max(0, P.coinsToday()))}</b> · 상점 가격은 매일 같아요(첫 번째 친구가 가장 싸요).</div>`;
   }
 
   function dexHTML() {
@@ -738,8 +778,14 @@
       </button>`).join('')}</div>`;
   }
 
-  function weightGraph() {
-    const data = P.weightSeries(30);
+  function waterCoinNote(date) {
+    const cap = (P.COIN_CAP && P.COIN_CAP.water) || 4;
+    const used = Math.min(cap, P.coinUsed('water', date));
+    if (used >= cap) return '물 코인은 ' + (date === P.todayISO() ? '오늘' : '이 날') + ' 모두 받았어요(' + cap + '잔까지). 기록은 계속할 수 있어요.';
+    return '물 코인 ' + used + ' / ' + cap + '잔 · 한 잔마다 +' + ((CFG.coin && CFG.coin.water) || 2) + '코인';
+  }
+
+  function weightGraph() {    const data = P.weightSeries(30);
     if (data.length < 2) return `<div class="empty">체중을 두 번 이상 기록하면 변화 그래프가 그려져요.</div>`;
     const W = 320, H = 120, pl = 30, pr = 12, pt = 14, pb = 22;
     const ws = data.map(d => d.w);
@@ -825,6 +871,7 @@
           <button class="btn" data-act="waterMinus">− 200</button>
           <button class="btn primary" data-act="water">+ 200ml</button>
         </div>
+        <div class="note" style="margin-top:7px">${waterCoinNote(date)}</div>
       </div>
 
       <div class="card">
@@ -857,6 +904,7 @@
         <div class="sheet-body">${body}</div>
       </div>`;
     document.body.classList.add('modal-open');
+    bindSheetInputs();
   }
   function closeSheet() {
     modal.hidden = true;
@@ -945,30 +993,51 @@
     `);
   }
 
+  /* 50종 중 랜덤 n마리 (중복 없이) */
+  function randomPets(n) {
+    const all = (window.PETS || []).map(p => p.id);
+    const picks = [];
+    const count = Math.min(n, all.length);
+    while (picks.length < count) picks.push(all.splice(Math.floor(Math.random() * all.length), 1)[0]);
+    return picks;
+  }
+  function starterCard(id, on) {
+    const p = P.petOf(id);
+    const hab = window.habitatOf(id);
+    return `
+      <button class="onb-pet ${on ? 'on' : ''}" data-act="pickStarter" data-id="${id}">
+        <img src="${thumb(id)}" alt="" />
+        <div class="nm">${esc(p.ko)}</div>
+        <div class="hab">${esc(hab.short)}</div>
+      </button>`;
+  }
+
   function adoptSheet() {
     const S = P.state;
-    const pool = window.STARTERS.filter(id => !S.seen.includes(id));
-    const base = (pool.length ? pool : window.STARTERS).slice();
-    const picks = [];
-    while (picks.length < 3 && base.length) picks.push(base.splice(Math.floor(Math.random() * base.length), 1)[0]);
-    const cards = picks.map((id, i) => `
-      <button class="onb-pet ${i === 0 ? 'on' : ''}" data-act="pickStarter" data-id="${id}">
-        <img src="${thumb(id)}" alt="" /><div class="nm">${esc(P.petOf(id).ko)}</div>
-      </button>`).join('');
+    const picks = randomPets(3);
     openSheet('첫 친구 맞이', `
       ${state.onboarding ? `<div class="onb-hero"><div class="logo">${esc(APP)}</div><div class="sub">${esc(CFG.tagline || '')}</div></div>` : ''}
-      <div class="small muted" style="margin-bottom:6px">마음에 드는 친구를 골라 주세요. 친구마다 사는 곳이 달라요.</div>
-      <div class="onb-pets" id="adoptPicks">${cards}</div>
-      <div class="field"><label for="petNick">이름</label><input id="petNick" type="text" maxlength="10" placeholder="예: 몽이" /></div>
+      <div class="small muted" style="margin-bottom:6px"><b>50종 중 3마리</b>를 보여드려요. 마음에 들 때까지 다시 뽑고, 원하는 친구를 골라 주세요.</div>
+      <div class="onb-pets" id="adoptPicks">${picks.map((id, i) => starterCard(id, i === 0)).join('')}</div>
+      <button class="btn mint block" data-act="reroll">🎲 다른 친구 3마리 보기</button>
+      <div class="field" style="margin-top:10px"><label for="petNick">이름</label><input id="petNick" type="text" maxlength="10" placeholder="예: 몽이" /></div>
       <div class="field"><label for="onbStart">생리 시작일</label><input type="date" id="onbStart" value="${S.cycle.lastStart}" max="${P.todayISO()}" /></div>
       <div class="note" style="margin:6px 0 0">주기를 알면 오늘 단계에 맞는 칼로리와 운동을 골라드려요. 나중에 주기 탭에서 바꿀 수 있어요.</div>
-      <div class="btn-row" style="margin-top:10px">
-        <button class="btn" data-act="reroll">다른 친구</button>
-        <button class="btn primary" data-act="confirmAdopt">함께 시작</button>
-      </div>
-      <div class="note center" style="margin-top:9px">기록할 때마다 경험치가 쌓여 아기 → 성장기 → 완성체로 자라요.</div>
+      <button class="btn primary block" style="margin-top:11px" data-act="confirmAdopt">이 친구와 함께 시작</button>
+      <div class="note center" style="margin-top:9px">첫 친구는 코인 없이 무료예요. 입양 뒤부터는 매일 바뀌는 상점에서 코인으로 맞이해요.<br/>기록할 때마다 경험치가 쌓여 아기 → 성장기 → 완성체로 자라요.</div>
     `);
     state.adoptPick = picks[0];
+  }
+
+  const INT_LABEL = { low: '가볍게', mid: '보통', high: '힘들게' };
+  function updateCustomKcal() {
+    const minEl = document.getElementById('cwMin');
+    const out = document.getElementById('cwKcal');
+    const note = document.getElementById('cwKcalNote');
+    const min = parseFloat(minEl && minEl.value) || 0;
+    const kcal = min > 0 ? P.estimateKcal(min, state.customIntensity) : 0;
+    if (out) out.textContent = kcal ? String(kcal) : '–';
+    if (note) note.textContent = '체중 ' + (P.lastWeight() || 55).toFixed(1) + 'kg · ' + (INT_LABEL[state.customIntensity] || '보통') + ' 강도';
   }
 
   function workoutCustomSheet(prefill) {
@@ -987,10 +1056,13 @@
             <button class="${state.customIntensity === 'high' ? 'on' : ''}" data-act="customInt" data-key="high">힘들게</button>
           </div>
         </div>
-        <div class="kcal-preview"><span id="cwKcal">약 ${kcal}</span> <small>kcal</small><em>체중 ${(P.lastWeight() || 55).toFixed(1)}kg 기준</em></div>
+        <div class="kcal-preview">
+          <div class="kp-main"><small>예상 약</small><span id="cwKcal">${kcal}</span><small>kcal</small></div>
+          <em id="cwKcalNote">체중 ${(P.lastWeight() || 55).toFixed(1)}kg · ${INT_LABEL[state.customIntensity]} 강도</em>
+        </div>
       </div>
       <button class="btn primary block" data-act="saveCustomWorkout" style="margin-top:10px">이 운동 기록하기</button>
-      <div class="note center" style="margin-top:8px">강도와 시간으로 소모 칼로리를 계산해 기록해요.</div>
+      <div class="note center" style="margin-top:8px">MET × 체중 × 시간으로 계산해요. 시간이나 강도를 바꾸면 바로 다시 계산돼요.</div>
     `);
   }
 
@@ -1221,7 +1293,7 @@
     const ratio = t.total ? t.elapsed / t.total : 0;
     if (ratio >= 0.2) {
       const res = P.completeWorkout(t.r, ratio, P.todayISO());
-      toast(Math.round(ratio * 100) + '% 진행한 만큼 기록했어요 · ' + res.kcal + 'kcal' + coinGain(res.coins));
+      toast(Math.round(ratio * 100) + '% 진행한 만큼 기록했어요 · ' + res.kcal + 'kcal' + coinNote(res));
       closeTimer(true);
     } else {
       closeTimer(true);
@@ -1305,21 +1377,7 @@
       wsearch.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
     }
     const cwMin = document.getElementById('cwMin');
-    if (cwMin) {
-      const upd = () => {
-        const out = document.getElementById('cwKcal');
-        if (out) out.textContent = '약 ' + P.estimateKcal(parseFloat(cwMin.value) || 0, state.customIntensity);
-      };
-      cwMin.addEventListener('input', upd);
-    }
-    const profName = document.getElementById('profName');
-    if (profName) {
-      profName.addEventListener('change', () => {
-        P.state.profile.name = profName.value.trim();
-        P.save();
-        toast('이름을 저장했어요');
-      });
-    }
+    if (cwMin) cwMin.addEventListener('input', updateCustomKcal);
     const dateInput = document.getElementById('dateInput');
     if (dateInput) {
       const apply = () => {
@@ -1341,6 +1399,20 @@
         const f = e.target.files && e.target.files[0];
         if (f) handlePhoto(f);
         e.target.value = '';
+      });
+    }
+  }
+
+  /* 모달이 열릴 때 그 안의 입력칸을 바로 연결합니다(render 밖에서도 동작) */
+  function bindSheetInputs() {
+    const cwMin = document.getElementById('cwMin');
+    if (cwMin) cwMin.addEventListener('input', updateCustomKcal);
+    const profName = document.getElementById('profName');
+    if (profName) {
+      profName.addEventListener('change', () => {
+        P.state.profile.name = profName.value.trim();
+        P.save();
+        toast('이름을 저장했어요');
       });
     }
     const imp = document.getElementById('importInput');
@@ -1384,7 +1456,7 @@
 
       case 'water': {
         const r = P.addWater(200, state.date);
-        render(); expResult(r); toast('물 200ml 추가' + coinGain(r.coins));
+        render(); expResult(r); toast('물 200ml 추가' + coinNote(r));
         break;
       }
       case 'waterMinus': { P.addWater(-200, state.date); render(); break; }
@@ -1420,7 +1492,7 @@
         const v = parseFloat((document.getElementById('wIn') || {}).value);
         if (!v || v < 25 || v > 200) { toast('체중을 정확히 입력해 주세요'); break; }
         const r = P.setWeight(Math.round(v * 10) / 10, state.date);
-        closeSheet(); render(); expResult(r); toast('체중 ' + v.toFixed(1) + 'kg 저장' + coinGain(r.coins));
+        closeSheet(); render(); expResult(r); toast('체중 ' + v.toFixed(1) + 'kg 저장' + coinNote(r));
         break;
       }
 
@@ -1443,7 +1515,7 @@
       case 'saveCondition': {
         const c = P.day(state.date).condition;
         const r = P.setCondition(c.symptoms, c.areas, state.date);
-        closeSheet(); render(); expResult(r); toast('컨디션을 저장했어요' + coinGain(r.coins));
+        closeSheet(); render(); expResult(r); toast('컨디션을 저장했어요' + coinNote(r));
         break;
       }
 
@@ -1462,7 +1534,7 @@
         } else {
           const res = P.recordWorkoutEntry({ id: w.custom.id, key: w.key, kind: 'custom', name: w.name, min: w.min, kcal: w.kcal, intensity: w.custom.intensity }, state.date);
           render(); expResult(res);
-          toast(w.name + ' ' + w.kcal + 'kcal 기록' + coinGain(res.coins));
+          toast(w.name + ' ' + w.kcal + 'kcal 기록' + coinNote(res));
         }
         break;
       }
@@ -1472,7 +1544,7 @@
         if (!r) break;
         const res = P.completeWorkout(r, 1, state.date);
         closeSheet(); render(); expResult(res);
-        toast(r.name + ' 기록 · ' + res.kcal + 'kcal' + coinGain(res.coins));
+        toast(r.name + ' 기록 · ' + res.kcal + 'kcal' + coinNote(res));
         break;
       }
       case 'pauseTimer': { const t = state.timer; if (t) { t.paused = !t.paused; paintTimer(); } break; }
@@ -1491,9 +1563,7 @@
         state.customIntensity = el.dataset.key;
         const box = document.getElementById('cwInt');
         if (box) box.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.key === state.customIntensity));
-        const min = parseFloat((document.getElementById('cwMin') || {}).value) || 0;
-        const out = document.getElementById('cwKcal');
-        if (out) out.textContent = '약 ' + P.estimateKcal(min, state.customIntensity);
+        updateCustomKcal();
         break;
       }
       case 'saveCustomWorkout': {
@@ -1504,7 +1574,7 @@
         const item = P.addCustom(name, min, state.customIntensity);
         const res = P.recordWorkoutEntry({ id: item.id, key: 'c:' + item.id, kind: 'custom', name: item.name, min: item.min, kcal: item.kcal, intensity: item.intensity }, state.date);
         closeSheet(); render(); expResult(res);
-        toast(item.name + ' ' + item.kcal + 'kcal 기록' + coinGain(res.coins));
+        toast(item.name + ' ' + item.kcal + 'kcal 기록' + coinNote(res));
         break;
       }
       case 'delWorkout': P.removeWorkout(Number(el.dataset.at), state.date); render(); toast('운동 기록을 지웠어요'); break;
@@ -1566,14 +1636,13 @@
         render(); toast('오늘부터 새 주기로 계산해요' + coinGain(r.coins));
         break;
       }
-
       case 'addFood': {
         const r = P.recordFood({
           name: el.dataset.name, serving: el.dataset.serving,
           kcal: +el.dataset.kcal, carb: +el.dataset.carb, protein: +el.dataset.protein, fat: +el.dataset.fat
         }, state.date);
         state.foodQuery = '';
-        render(); expResult(r); toast(el.dataset.name + ' ' + el.dataset.kcal + 'kcal 기록' + coinGain(r.coins));
+        render(); expResult(r); toast(el.dataset.name + ' ' + el.dataset.kcal + 'kcal 기록' + coinNote(r));
         break;
       }
       case 'delFood': P.removeFood(Number(el.dataset.at), state.date); render(); toast('기록을 지웠어요'); break;
@@ -1589,7 +1658,7 @@
           protein: Math.round(parseFloat((document.getElementById('cProtein') || {}).value) || 0),
           fat: Math.round(parseFloat((document.getElementById('cFat') || {}).value) || 0)
         }, state.date);
-        closeSheet(); render(); expResult(r); toast('기록에 추가했어요' + coinGain(r.coins));
+        closeSheet(); render(); expResult(r); toast('기록에 추가했어요' + coinNote(r));
         break;
       }
       case 'pickPhoto': {
@@ -1600,20 +1669,22 @@
       }
       case 'savePhotoFoods': {
         const res = state.pendingPhoto; if (!res) break;
-        let coins = 0;
+        let coins = 0, capped = false;
         res.foods.forEach((f, i) => {
           const v = parseFloat((document.getElementById('pk' + i) || {}).value);
           const kcal = Number.isFinite(v) ? Math.round(v) : f.kcal;
           const r = P.recordFood({ name: f.name, serving: f.serving, kcal, carb: f.carb, protein: f.protein, fat: f.fat }, state.date);
           coins += (r.coins || 0);
+          if (r.capped) capped = true;
         });
         state.pendingPhoto = null;
-        closeSheet(); render(); toast(res.foods.length + '개 음식을 기록했어요' + coinGain(coins));
+        closeSheet(); render();
+        toast(res.foods.length + '개 음식을 기록했어요' + coinNote({ coins, capped, coinKind: 'food' }));
         break;
       }
 
       case 'petDetail': petDetailSheet(el.dataset.id); break;
-      case 'openAdopt': state.onboarding = !S.pet && S.seen.length === 0; adoptSheet(); break;
+      case 'openAdopt': state.onboarding = firstAdoptState(S); adoptSheet(); break;
       case 'adopt': P.adopt(el.dataset.id, ''); closeSheet(); render(); toast('새 친구와 함께 시작해요!'); break;
       case 'pickStarter': {
         state.adoptPick = el.dataset.id;
@@ -1621,12 +1692,13 @@
         break;
       }
       case 'reroll': {
-        const pool = window.STARTERS.filter(id => id !== state.adoptPick);
-        const picks = [];
-        while (picks.length < 3 && pool.length) picks.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+        const picks = randomPets(3);
         const box = document.getElementById('adoptPicks');
         if (box) {
-          box.innerHTML = picks.map((id, i) => `<button class="onb-pet ${i === 0 ? 'on' : ''}" data-act="pickStarter" data-id="${id}"><img src="${thumb(id)}" alt="" /><div class="nm">${esc(P.petOf(id).ko)}</div></button>`).join('');
+          box.innerHTML = picks.map((id, i) => starterCard(id, i === 0)).join('');
+          box.classList.remove('reroll');
+          void box.offsetWidth;
+          box.classList.add('reroll');
           state.adoptPick = picks[0];
         }
         break;

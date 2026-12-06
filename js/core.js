@@ -5,6 +5,8 @@
   const KEY = 'paws.v1'; /* 이전 버전과 같은 저장 키를 써서 기록을 그대로 이어받습니다 */
   const CFG = window.APP_CONFIG || {};
   const COIN = CFG.coin || { food: 6, water: 2, weight: 5, condition: 8, workout: 10, cycle: 15, stage: 50, graduate: 200 };
+  /* 기록 종류별 1일 코인 지급 상한 (날짜 기준) */
+  const CAP = Object.assign({ food: 4, water: 4, workout: 2, weight: 1, condition: 1, cycle: 1 }, CFG.coinCap || {});
   const LEVEL_EXP = [0, 40, 110, 210, 330, 470, 630, 820, 1040, 1290];
   const STAGE_NAMES = ['아기', '성장기', '완성체'];
 
@@ -110,7 +112,39 @@
     if (!dd.condition) dd.condition = { symptoms: [], areas: [], saved: false };
     if (!Array.isArray(dd.foods)) dd.foods = [];
     if (!Array.isArray(dd.workouts)) dd.workouts = [];
+    /* 코인 상한 집계 — 예전 기록은 이미 받은 것으로 채워 둡니다 */
+    if (!dd.coin || typeof dd.coin !== 'object') {
+      dd.coin = {
+        water: Math.min(CAP.water, Math.max(0, Math.floor((dd.water || 0) / 200))),
+        food: Math.min(CAP.food, dd.foods.length),
+        workout: Math.min(CAP.workout, dd.workouts.length),
+        weight: dd.weight != null ? 1 : 0,
+        condition: dd.condition.saved ? 1 : 0,
+        cycle: S.flags['cycleCoin'] === d ? 1 : 0
+      };
+    }
     return dd;
+  }
+
+  /* ── 코인 1일 상한 ──────────────────────────────────────
+     kind: food(회) · water(잔=200ml) · workout(회) · weight · condition · cycle
+     이미 상한을 채웠으면 take=0, capped=true 를 돌려주고 코인은 지급하지 않습니다. */
+  function claimCoin(kind, date, units) {
+    const cap = CAP[kind] == null ? 1 : CAP[kind];
+    const dd = day(date);
+    const used = Math.max(0, Math.min(cap, (dd.coin && dd.coin[kind]) || 0));
+    const want = Math.max(0, units == null ? 1 : units);
+    const take = Math.max(0, Math.min(want, cap - used));
+    dd.coin[kind] = used + take;
+    return { take, cap, used: used + take, left: Math.max(0, cap - used - take), capped: take < want };
+  }
+  function coinUsed(kind, date) {
+    const dd = day(date);
+    return (dd.coin && dd.coin[kind]) || 0;
+  }
+  function coinLeft(kind, date) {
+    const cap = CAP[kind] == null ? 1 : CAP[kind];
+    return Math.max(0, cap - coinUsed(kind, date));
   }
 
   /* ── 코인 ─────────────────────────────────────────────── */
@@ -236,10 +270,11 @@
       S.pet.hunger = Math.min(100, (S.pet.hunger ?? 70) + 12);
       S.pet.happy = Math.min(100, (S.pet.happy ?? 60) + 3);
     }
-    const coins = grant(COIN.food, '식단 기록');
+    const c = claimCoin('food', date, 1);
+    const coins = c.take ? grant(COIN.food, '식단 기록') : 0;
     const r = addExp(8);
     save();
-    return Object.assign({ coins: coins + (r.coins || 0) }, r);
+    return Object.assign(r, { coins: coins + (r.coins || 0), capped: c.capped, coinKind: 'food' });
   }
   function removeFood(at, date) {
     const d = day(date);
@@ -250,12 +285,15 @@
     const d = day(date);
     const amount = ml == null ? 200 : ml;
     d.water = Math.max(0, (d.water || 0) + amount);
-    let r = { levelUp: false, stageUp: false, coins: 0 };
+    let r = { levelUp: false, stageUp: false, coins: 0, capped: false, coinKind: 'water' };
     if (amount > 0) {
       if (S.pet) S.pet.happy = Math.min(100, (S.pet.happy ?? 60) + 1);
-      const coins = grant(Math.round(COIN.water * amount / 200), '물 마시기');
+      const units = Math.max(1, Math.round(amount / 200));
+      const c = claimCoin('water', date, units);
       r = addExp(3);
-      r.coins = (r.coins || 0) + coins;
+      r.coins = (r.coins || 0) + (c.take ? grant(COIN.water * c.take, '물 마시기') : 0);
+      r.capped = c.capped;
+      r.coinKind = 'water';
     }
     save();
     return r;
@@ -265,10 +303,13 @@
     const first = d.weight == null;
     d.weight = kg;
     if (!S.profile.weightStart) S.profile.weightStart = kg;
-    let r = { levelUp: false, stageUp: false, coins: 0 };
+    let r = { levelUp: false, stageUp: false, coins: 0, capped: false, coinKind: 'weight' };
     if (first) {
+      const c = claimCoin('weight', date, 1);
       r = addExp(10);
-      r.coins = (r.coins || 0) + grant(COIN.weight, '체중 기록');
+      r.coins = (r.coins || 0) + (c.take ? grant(COIN.weight, '체중 기록') : 0);
+      r.capped = c.capped;
+      r.coinKind = 'weight';
     }
     save();
     return r;
@@ -286,10 +327,13 @@
     const d = day(date);
     const first = !d.condition.saved;
     d.condition = { symptoms: symptoms.slice(), areas: areas.slice(), saved: true };
-    let r = { levelUp: false, stageUp: false, coins: 0 };
+    let r = { levelUp: false, stageUp: false, coins: 0, capped: false, coinKind: 'condition' };
     if (first) {
+      const c = claimCoin('condition', date, 1);
       r = addExp(5);
-      r.coins = (r.coins || 0) + grant(COIN.condition, '컨디션 기록');
+      r.coins = (r.coins || 0) + (c.take ? grant(COIN.condition, '컨디션 기록') : 0);
+      r.capped = c.capped;
+      r.coinKind = 'condition';
     }
     save();
     return r;
@@ -314,10 +358,14 @@
     d.workouts.push({ id: item.id || '', name: item.name, kcal, min, kind: item.kind || 'routine', intensity: item.intensity || '', at: Date.now() });
     if (S.pet) S.pet.happy = Math.min(100, (S.pet.happy ?? 60) + 5);
     if (item.key) pushRecent(item.key);
-    const coins = grant(COIN.workout, '운동 기록');
+    const c = claimCoin('workout', date, 1);
+    const coins = c.take ? grant(COIN.workout, '운동 기록') : 0;
     const r = addExp(Math.max(4, Math.round(kcal / 3)));
     save();
-    return { kcal, min, exp: Math.max(4, Math.round(kcal / 3)), coins: coins + (r.coins || 0), levelUp: r.levelUp, stageUp: r.stageUp };
+    return {
+      kcal, min, exp: Math.max(4, Math.round(kcal / 3)), coins: coins + (r.coins || 0),
+      capped: c.capped, coinKind: 'workout', levelUp: r.levelUp, stageUp: r.stageUp
+    };
   }
   function completeWorkout(routine, elapsedRatio, date) {
     const ratio = Math.max(0, Math.min(1, elapsedRatio == null ? 1 : elapsedRatio));
@@ -609,7 +657,7 @@
     save, day, todayISO, addDays, daysBetween, iso, parseISO, normDate, won,
     cycleDay, phaseOfDay, phaseOn, currentPhase, nextPeriod, fertileWindow, dateMeta, ovulationDay, phaseDays, setCycleStart,
     targetKcal, macros,
-    grant, spend, coinsToday,
+    grant, spend, coinsToday, COIN_CAP: CAP, claimCoin, coinUsed, coinLeft,
     recordFood, removeFood, addWater, setWeight, lastWeight, weightSeries, setCondition,
     estimateKcal, recordWorkoutEntry, completeWorkout, addCustom, findWorkout, toggleFav, removeWorkout,
     totals, hasRecord, streak, addExp,

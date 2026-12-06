@@ -10,18 +10,37 @@ window.HABITATS = {
   sky:     { key: 'sky',     label: '구름 하늘',   short: '하늘', sky: '#fbe6f2' }
 };
 
-/* 동물별 서식지 */
+/* 동물별 서식지 — 50종 전수 검수(2026-12-06)
+   · sea    : 산호초·바닷물에서 사는 친구(거북·돌고래·해마)와 물가에 사는 물새(플라밍고)만
+   · forest : 숲·산책길·계곡에 사는 육상 동물. 강·습지 동물(수달·카피바라·오리)도 바다가 아니라 숲·정글
+   · savanna: 건조 초원·사막·농장 마당에서 사는 친구
+   · snow   : 극지·고산(북극여우·북극곰·펭귄·하프물범은 유빙과 설원이 실제 서식지)
+   · jungle : 열대우림(카피바라·청개구리·호랑이)
+   · sky    : 나는 친구와 상상 속 친구 */
 window.HABITAT_OF = {
-  poodle: 'savanna', squirrel: 'forest', bichon: 'savanna', corgi: 'savanna', shiba: 'savanna',
-  cheesetabby: 'forest', ragdoll: 'forest', blackcat: 'forest', loprabbit: 'savanna', hamster: 'savanna',
-  guineapig: 'savanna', hedgehog: 'forest', raccoon: 'forest', redpanda: 'forest', panda: 'forest',
-  fennecfox: 'savanna', arcticfox: 'snow', quokka: 'forest', capybara: 'sea', otter: 'sea',
-  seal: 'snow', penguin: 'snow', duck: 'sea', lovebird: 'jungle', owl: 'sky',
-  chick: 'savanna', treefrog: 'jungle', turtle: 'sea', dolphin: 'sea', alpaca: 'savanna',
-  deer: 'forest', unicorn: 'sky', russianblue: 'forest', chipmunk: 'forest', gecko: 'jungle',
-  seahorse: 'sea', tiger: 'jungle', lion: 'savanna', elephant: 'savanna', rhino: 'savanna',
-  giraffe: 'savanna', camel: 'savanna', chinchilla: 'snow', polarbear: 'snow', koala: 'forest',
-  bear: 'forest', meerkat: 'savanna', flamingo: 'sea', ferret: 'savanna', dino: 'jungle'
+  /* 숲속 오솔길 */
+  squirrel: 'forest', poodle: 'forest', shiba: 'forest', cheesetabby: 'forest', ragdoll: 'forest',
+  blackcat: 'forest', hedgehog: 'forest', raccoon: 'forest', redpanda: 'forest', panda: 'forest',
+  quokka: 'forest', otter: 'forest', deer: 'forest', russianblue: 'forest', chipmunk: 'forest',
+  koala: 'forest', bear: 'forest', ferret: 'forest', duck: 'forest',
+
+  /* 바다 산호초 */
+  turtle: 'sea', dolphin: 'sea', seahorse: 'sea', flamingo: 'sea',
+
+  /* 초원 사바나 */
+  bichon: 'savanna', corgi: 'savanna', loprabbit: 'savanna', hamster: 'savanna', guineapig: 'savanna',
+  fennecfox: 'savanna', chick: 'savanna', alpaca: 'savanna', gecko: 'savanna', lion: 'savanna',
+  elephant: 'savanna', rhino: 'savanna', giraffe: 'savanna', camel: 'savanna', meerkat: 'savanna',
+  lovebird: 'savanna',
+
+  /* 설원 빙하 */
+  arcticfox: 'snow', chinchilla: 'snow', polarbear: 'snow', penguin: 'snow', seal: 'snow',
+
+  /* 열대 정글 */
+  capybara: 'jungle', treefrog: 'jungle', tiger: 'jungle', dino: 'jungle',
+
+  /* 구름 하늘 */
+  owl: 'sky', unicorn: 'sky'
 };
 
 /* 작위 9단계 — 졸업(완성체 앨범) 수로 오릅니다 */
