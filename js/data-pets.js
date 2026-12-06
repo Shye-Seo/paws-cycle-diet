@@ -52,5 +52,5 @@ window.PETS = [
   { id: 'dino',        ko: '아기 공룡',       en: 'Baby Dino',       tint: '#A8D3A2', blurb: '아주 옛날 친구가 맞을지도 몰라요. 꼬리를 흔들면 기분이 좋다는 뜻입니다.' }
 ];
 
-/* 첫 입양 후보로 자주 등장하는 친구들 */
+/* 예전 첫 입양 후보 목록(참고용) — 지금은 50종 전체에서 무작위 3마리를 뽑습니다 */
 window.STARTERS = ['poodle', 'corgi', 'cheesetabby', 'quokka', 'hamster', 'penguin', 'bichon', 'shiba', 'lovebird'];
