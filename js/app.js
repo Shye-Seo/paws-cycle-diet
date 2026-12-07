@@ -36,7 +36,7 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ico = (n) => 'assets/sprites/ui/' + n + '.webp';
   /* 스프라이트·썸네일은 주소에 판올림 번호를 붙여, 예전 빈 파일이 브라우저 캐시에 남아 엑박이 뜨는 일을 막습니다 */
-  const ASSET_V = '?v=2.3';
+  const ASSET_V = '?v=2.4';
   const petImg = (id, stage) => 'assets/sprites/pets/' + id + '-' + stage + '.webp' + ASSET_V;
   const thumb = (id) => 'assets/sprites/thumbs/' + id + '.webp' + ASSET_V;
   const fmt = (n) => Math.round(n).toLocaleString('ko-KR');

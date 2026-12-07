@@ -124,6 +124,7 @@ body.modal-open { overflow: hidden; }
 }
 .brand { display: flex; align-items: center; gap: 6px; text-decoration: none; color: var(--ink); }
 .brand-paw { width: 23px; height: 23px; }
+.brand-div { width: 2px; height: 17px; border-radius: 1px; background: #7b5946; flex: 0 0 auto; }
 .brand-word { font-weight: 700; font-size: 16.5px; letter-spacing: .4px; line-height: .95; }
 .brand-sub { font-size: 8.5px; color: var(--muted); margin-top: 3px; letter-spacing: 1px; }
 .top-actions { display: flex; align-items: center; gap: 6px; }
@@ -937,7 +938,7 @@ body.modal-open { overflow: hidden; }
 }
 .tab-ico img { width: 20px; height: 20px; opacity: .55; }
 /* 아이콘마다 그림 비율이 달라서, 눈에 보이는 크기를 맞춰 상자를 조금씩 조절합니다 */
-.tab-ico img[src$="paw.webp"] { width: 24px; height: 24px; }
+.tab-ico img[src*="paw.webp"] { width: 22px; height: 22px; }
 .tab-ico img[src$="workout.webp"] { width: 25px; height: 25px; }
 .tab-ico img[src$="calendar.webp"] { width: 21px; height: 21px; }
 .tab-ico img[src$="meal.webp"] { width: 18px; height: 18px; }
