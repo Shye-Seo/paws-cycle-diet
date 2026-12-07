@@ -337,7 +337,7 @@ body.modal-open { overflow: hidden; }
   animation: zfloat 2.6s ease-out infinite;
 }
 @keyframes zfloat { 0% { transform: translate(0, 0) scale(.7); opacity: 0; } 25% { opacity: 1; } 100% { transform: translate(12px, -30px) scale(1.1); opacity: 0; } }
-.fx-sweat { position: absolute; right: 2px; top: 12%; font-size: 13px; animation: sweat 1.7s ease-in-out infinite; }
+.fx-sweat { position: absolute; right: 8%; top: 30%; font-size: 14px; animation: sweat 1.7s ease-in-out infinite; }
 @keyframes sweat { 0%, 100% { transform: translateY(0); opacity: .5; } 50% { transform: translateY(4px); opacity: 1; } }
 .fx-pop {
   position: absolute; font-size: 14px; pointer-events: none; z-index: 6;
@@ -356,6 +356,7 @@ body.modal-open { overflow: hidden; }
   padding: 0 8px;
 }
 .scene-foot .pet-name { position: static; transform: none; }
+.name-ribbon { width: 15px; height: 13px; image-rendering: pixelated; }
 .state-chip {
   height: 20px; padding: 0 7px;
   font-size: 8.5px; color: var(--ink-2);
@@ -398,7 +399,7 @@ body.modal-open { overflow: hidden; }
 .pet-crown img { width: 28px; height: 23px; image-rendering: pixelated; }
 @keyframes crownFloat { 0%, 100% { transform: translate(-50%, 0) rotate(-2deg); } 50% { transform: translate(-50%, -5px) rotate(2deg); } }
 .pet-ribbon {
-  position: absolute; z-index: 4; right: 2%; bottom: 14%;
+  position: absolute; z-index: 4; right: 26%; top: 9%;
   animation: ribbonSway 3s ease-in-out infinite;
   filter: drop-shadow(0 1px 0 rgba(120, 60, 80, .28));
 }

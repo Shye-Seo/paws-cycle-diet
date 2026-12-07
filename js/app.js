@@ -315,12 +315,11 @@
             <img class="actor-img" src="${petImg(pet.id, stage)}" alt="${esc(name)}" draggable="false" />
           </div>
           ${stage === 3 ? '<span class="pet-crown" aria-hidden="true"><img src="' + ico('crown') + '" alt="" /></span>' : ''}
-          ${stage === 2 ? '<span class="pet-ribbon" aria-hidden="true"><img src="' + ico('ribbon') + '" alt="" /></span>' : ''}
           <img class="actor-prop" id="actorProp" alt="" hidden />
           <span class="actor-fx" id="actorFx" aria-hidden="true"></span>
         </div>
         <div class="scene-foot">
-          <span class="pet-name">${esc(name)} <span class="lv">Lv.${lv}</span> <span class="stage-tag s${stage}">${P.stageName(stage)}</span></span>
+          <span class="pet-name">${stage === 2 ? '<img class="name-ribbon" src="' + ico('ribbon') + '" alt="" />' : ''}${esc(name)} <span class="lv">Lv.${lv}</span> <span class="stage-tag s${stage}">${P.stageName(stage)}</span></span>
           <button class="state-chip" id="stateChip" data-act="stateSheet">${STATE_LABEL[actor.state] || '가만히 쉬는 중'}</button>
         </div>` : `
         <div class="scene-empty">
