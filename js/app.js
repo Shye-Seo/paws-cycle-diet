@@ -912,7 +912,7 @@
         <div class="note" style="margin-top:6px">루틴 오른쪽 ★를 누르면 즐겨찾기에 담겨요.</div>
       </div>` : `
       <div class="card tight">
-        <div class="row" style="gap:7px"><img src="${ico('clock')}" alt="" style="width:15px;height:15px;image-rendering:pixelated" /><div class="tiny muted">루틴 오른쪽 ★를 누르면 즐겨찾기에 담겨 다음부터 한 번에 시작할 수 있어요.</div></div>
+        <div class="row" style="gap:7px"><img src="${ico('clock')}" alt="" class="ico-inline" /><div class="tiny muted">루틴 오른쪽 ★를 누르면 즐겨찾기에 담겨 다음부터 한 번에 시작할 수 있어요.</div></div>
       </div>`}
 
       <div class="safety">
@@ -936,7 +936,7 @@
       </div>` : ''}
 
       <div class="card tight">
-        <div class="row" style="gap:7px"><img src="${ico('clock')}" alt="" style="width:15px;height:15px;image-rendering:pixelated" /><div class="tiny muted">루틴을 끝내면 소모 칼로리와 친구 경험치, 코인이 자동으로 기록돼요.</div></div>
+        <div class="row" style="gap:7px"><img src="${ico('clock')}" alt="" class="ico-inline" /><div class="tiny muted">루틴을 끝내면 소모 칼로리와 친구 경험치, 코인이 자동으로 기록돼요.</div></div>
       </div>
     `;
   }
@@ -976,11 +976,13 @@
       return chips + recent;
     }
 
-    const hits = window.FOODS.filter(f => (cat === 'all' || f.cat === cat) && foodMatch(f, q)).slice(0, 40);
+    const all = window.FOODS.filter(f => (cat === 'all' || f.cat === cat) && foodMatch(f, q));
+    const hits = all.slice(0, 60);
     const body = hits.length
       ? `<div class="search-results">${hits.map(foodHit).join('')}</div>`
       : `<div class="empty">'${esc(q)}' 검색 결과가 없어요. 아래 직접 입력으로 추가해 주세요.</div>`;
-    return chips + `<div class="tiny muted" style="margin:2px 0 0">${hits.length}개 찾았어요</div>` + body;
+    const more = all.length > hits.length ? ` · ${all.length - hits.length}개 더 있어요. 단어를 더 넣어 보세요` : '';
+    return chips + `<div class="tiny muted" style="margin:2px 0 0">${all.length}개 찾았어요${more}</div>` + body;
   }
 
   function waterCoinNote(date) {
@@ -1165,7 +1167,7 @@
       </div>`).join('');
     openSheet('사진 분석 결과', `
       <div class="sheet-date">${dateLabel(state.date)} 기록</div>
-      <div class="row" style="gap:6px;margin-bottom:9px"><img src="${ico('sparkle')}" alt="" style="width:16px;height:16px;image-rendering:pixelated" /><div class="small muted">AI 추정값이에요. 맞는지 확인하고 칼로리만 고쳐도 돼요.</div></div>
+      <div class="row" style="gap:6px;margin-bottom:9px"><img src="${ico('sparkle')}" alt="" class="ico-inline ico-16" /><div class="small muted">AI 추정값이에요. 맞는지 확인하고 칼로리만 고쳐도 돼요.</div></div>
       ${items}
       ${result.note ? `<div class="note">${esc(result.note)}</div>` : ''}
       <button class="btn primary block" data-act="savePhotoFoods" style="margin-top:10px">이 내용으로 기록</button>

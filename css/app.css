@@ -94,6 +94,19 @@ body.modal-open { overflow: hidden; }
   image-rendering: pixelated;
 }
 
+/* 아이콘은 정사각 상자에서도 비율 그대로 — 늘어나거나 찌그러지지 않게 */
+.brand-paw, .coin-chip img, .icon-btn img, .card-title img, .scene-chip img, .hab-name img,
+.bag-btn img, .quick img, .mini img, .tab-ico img, .routine .ico img, .safety img, .price img,
+.coin-mini img, .rank-coin img, .photo-card img.cam, .ico-inline {
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+  object-position: center;
+  flex-shrink: 0;
+}
+.pet-crown img, .pet-ribbon img, .rank-mark img, .rank-emblem img { object-fit: contain; flex-shrink: 0; }
+.ico-inline { width: 15px; height: 15px; }
+.ico-inline.ico-16 { width: 16px; height: 16px; }
+
 /* ── 상단 바 (아이폰 다이나믹 아일랜드·상태바 아래로) ──── */
 .topbar {
   position: relative;
@@ -110,7 +123,7 @@ body.modal-open { overflow: hidden; }
   backdrop-filter: blur(4px);
 }
 .brand { display: flex; align-items: center; gap: 6px; text-decoration: none; color: var(--ink); }
-.brand-paw { width: 21px; height: 21px; }
+.brand-paw { width: 23px; height: 23px; }
 .brand-word { font-weight: 700; font-size: 16.5px; letter-spacing: .4px; line-height: .95; }
 .brand-sub { font-size: 8.5px; color: var(--muted); margin-top: 3px; letter-spacing: 1px; }
 .top-actions { display: flex; align-items: center; gap: 6px; }
@@ -922,7 +935,13 @@ body.modal-open { overflow: hidden; }
   width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px;
   border: 2px solid transparent;
 }
-.tab-ico img { width: 18px; height: 18px; opacity: .55; }
+.tab-ico img { width: 20px; height: 20px; opacity: .55; }
+/* 아이콘마다 그림 비율이 달라서, 눈에 보이는 크기를 맞춰 상자를 조금씩 조절합니다 */
+.tab-ico img[src$="paw.webp"] { width: 24px; height: 24px; }
+.tab-ico img[src$="workout.webp"] { width: 25px; height: 25px; }
+.tab-ico img[src$="calendar.webp"] { width: 21px; height: 21px; }
+.tab-ico img[src$="meal.webp"] { width: 18px; height: 18px; }
+.tab-ico img[src$="crown.webp"] { width: 19px; height: 19px; }
 .tab.is-on { color: var(--ink); font-weight: 700; }
 .tab.is-on .tab-ico { background: #ffe8ef; border-color: var(--pink-2); }
 .tab.is-on .tab-ico img { opacity: 1; }
