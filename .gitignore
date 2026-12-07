@@ -4,4 +4,5 @@ scripts/
 __pycache__/
 .DS_Store
 shots22/
+shots23/
 tmp/
