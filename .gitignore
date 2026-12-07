@@ -3,3 +3,5 @@ sheets/
 scripts/
 __pycache__/
 .DS_Store
+shots22/
+tmp/

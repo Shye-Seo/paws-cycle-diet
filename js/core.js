@@ -4,9 +4,12 @@
 
   const KEY = 'paws.v1'; /* 이전 버전과 같은 저장 키를 써서 기록을 그대로 이어받습니다 */
   const CFG = window.APP_CONFIG || {};
-  const COIN = CFG.coin || { food: 6, water: 2, weight: 5, condition: 8, workout: 10, cycle: 15, stage: 50, graduate: 200 };
+  const COIN = CFG.coin || { food: 2, water: 1, weight: 5, condition: 8, workout: 5, cycle: 15, stage: 50, graduate: 200 };
   /* 기록 종류별 1일 코인 지급 상한 (날짜 기준) */
-  const CAP = Object.assign({ food: 4, water: 4, workout: 2, weight: 1, condition: 1, cycle: 1 }, CFG.coinCap || {});
+  const CAP = Object.assign({ food: 4, water: 5, workout: 2, weight: 1, condition: 1, cycle: 1 }, CFG.coinCap || {});
+  /* 다마고치 돌보기 설정 */
+  const CARE = Object.assign({ startFeed: 1, maxFeed: 3, startPlay: 1, maxPlay: 2, feedCoins: 1, playCoins: 1, petAffection: 4, feedAffection: 10, playAffection: 12, goal: 100 }, CFG.care || {});
+  const WELCOME = CFG.welcome == null ? 100 : CFG.welcome;
   const LEVEL_EXP = [0, 40, 110, 210, 330, 470, 630, 820, 1040, 1290];
   const STAGE_NAMES = ['아기', '성장기', '완성체'];
 
@@ -76,7 +79,10 @@
       flags: {},
       favs: [],
       recent: [],
-      custom: []
+      custom: [],
+      recentFoods: [],
+      bag: [],
+      welcomeBonusClaimed: false
     };
   }
 
@@ -97,8 +103,16 @@
   if (!Array.isArray(S.recent)) S.recent = [];
   if (!Array.isArray(S.custom)) S.custom = [];
   if (!Array.isArray(S.coinLog)) S.coinLog = [];
+  if (!Array.isArray(S.recentFoods)) S.recentFoods = [];
+  if (!Array.isArray(S.bag)) S.bag = [];
   if (!S.flags || typeof S.flags !== 'object') S.flags = {};
   if (typeof S.coins !== 'number' || !isFinite(S.coins)) S.coins = 0;
+  /* 이미 쓰던 사용자는 가입 축하 코인을 새로 받지 않습니다 */
+  if (S.welcomeBonusClaimed !== true && (S.pet || S.album.length || S.retired.length || S.seen.length || S.coins > 0 || S.coinLog.length)) {
+    S.welcomeBonusClaimed = true;
+  }
+  if (S.pet && typeof S.pet.affection !== 'number') S.pet.affection = 0;
+  if (S.pet && typeof S.pet.gifts !== 'number') S.pet.gifts = 0;
   S.v = 2;
 
   function save() {
@@ -123,6 +137,10 @@
         cycle: S.flags['cycleCoin'] === d ? 1 : 0
       };
     }
+    /* 돌보기 이용권 — 받은 장수는 줄지 않고, 쓴 장수만 늘어납니다 */
+    if (!dd.care || typeof dd.care !== 'object') {
+      dd.care = { feed: 0, play: 0, feedUsed: 0, playUsed: 0 };
+    }
     return dd;
   }
 
@@ -145,6 +163,35 @@
   function coinLeft(kind, date) {
     const cap = CAP[kind] == null ? 1 : CAP[kind];
     return Math.max(0, cap - coinUsed(kind, date));
+  }
+
+  /* ── 코인 회수 ──────────────────────────────────────────
+     기록을 지우면 그 기록이 받았던 코인을 되돌립니다.
+     이미 코인을 상점·되돌리기에 써서 모자라면 회수하지 못하므로,
+     지급 카운트도 그대로 두어 다시 입력해도 코인이 새로 쌓이지 않습니다. */
+  function revokeCoin(kind, date, amount, reason) {
+    const n = Math.max(0, Math.round(amount || 0));
+    const dd = day(date);
+    if (!n) return { revoked: 0, short: 0, ok: true };
+    if (S.coins < n) {
+      /* 이미 코인을 써버렸을 때 — 돌려밭지는 못하지만, 그만한 빚을 남겨
+         다음 기록부터 같은 금액이 차감되어 다시 쌓이지 않게 합니다. */
+      dd.coinDebt = (dd.coinDebt || 0) + n;
+      return { revoked: 0, short: n, ok: false, need: n, debt: dd.coinDebt };
+    }
+    S.coins -= n;
+    if (kind && dd.coin && dd.coin[kind] > 0) dd.coin[kind] = Math.max(0, dd.coin[kind] - 1);
+    S.coinLog.push({ at: Date.now(), day: todayISO(), reason: '-' + (reason || '기록 삭제'), amount: -n });
+    if (S.coinLog.length > 80) S.coinLog = S.coinLog.slice(-80);
+    return { revoked: n, short: 0, ok: true };
+  }
+
+  /* 지난번에 돌려밭지 못한 코인 빚을 먼저 깜습니다 */
+  function payDebt(date, amount) {
+    const dd = day(date);
+    const debt = Math.min(dd.coinDebt || 0, Math.max(0, amount));
+    if (debt) dd.coinDebt = Math.max(0, (dd.coinDebt || 0) - debt);
+    return Math.max(0, amount - debt);
   }
 
   /* ── 코인 ─────────────────────────────────────────────── */
@@ -264,34 +311,53 @@
 
   function recordFood(item, date) {
     const d = day(date);
-    const entry = Object.assign({ at: Date.now() }, item);
+    const c = claimCoin('food', date, 1);
+    const got = c.take ? grant(payDebt(date, COIN.food), '식단 기록') : 0;
+    const entry = Object.assign({ at: Date.now(), coinEarned: got }, item);
     d.foods.push(entry);
     if (S.pet) {
       S.pet.hunger = Math.min(100, (S.pet.hunger ?? 70) + 12);
       S.pet.happy = Math.min(100, (S.pet.happy ?? 60) + 3);
     }
-    const c = claimCoin('food', date, 1);
-    const coins = c.take ? grant(COIN.food, '식단 기록') : 0;
+    d.care.feed = Math.min(CARE.maxFeed, (d.care.feed || 0) + 1);
+    pushRecentFood(entry.name);
     const r = addExp(8);
     save();
-    return Object.assign(r, { coins: coins + (r.coins || 0), capped: c.capped, coinKind: 'food' });
+    return Object.assign(r, { coins: got + (r.coins || 0), capped: c.capped, coinKind: 'food', entryAt: entry.at });
   }
   function removeFood(at, date) {
     const d = day(date);
+    const hit = d.foods.find(f => f.at === at);
     d.foods = d.foods.filter(f => f.at !== at);
+    const rv = hit && hit.coinEarned ? revokeCoin('food', date, hit.coinEarned, '식단 기록 삭제') : { revoked: 0, short: 0, ok: true };
     save();
+    return rv;
   }
   function addWater(ml, date) {
     const d = day(date);
     const amount = ml == null ? 200 : ml;
+    let r = { levelUp: false, stageUp: false, coins: 0, capped: false, coinKind: 'water', revoked: 0, short: 0 };
+    if (amount < 0) {
+      /* 물을 줄이면 그 잔이 받았던 코인을 돌려받습니다(코인이 모자라면 그대로 둠) */
+      const cups = Math.max(0, Math.floor((d.water || 0) / 200));
+      const paid = (d.coin && d.coin.water) || 0;
+      d.water = Math.max(0, (d.water || 0) + amount);
+      if (cups > 0 && paid > 0) {
+        const rv = revokeCoin('water', date, COIN.water, '물 기록 줄이기');
+        r.revoked = rv.revoked; r.short = rv.short;
+        r.coins = -rv.revoked;
+      }
+      save();
+      return r;
+    }
     d.water = Math.max(0, (d.water || 0) + amount);
-    let r = { levelUp: false, stageUp: false, coins: 0, capped: false, coinKind: 'water' };
     if (amount > 0) {
       if (S.pet) S.pet.happy = Math.min(100, (S.pet.happy ?? 60) + 1);
       const units = Math.max(1, Math.round(amount / 200));
       const c = claimCoin('water', date, units);
+      d.care.feed = Math.min(CARE.maxFeed, (d.care.feed || 0) + 1);
       r = addExp(3);
-      r.coins = (r.coins || 0) + (c.take ? grant(COIN.water * c.take, '물 마시기') : 0);
+      r.coins = (r.coins || 0) + (c.take ? grant(payDebt(date, COIN.water * c.take), '물 마시기') : 0);
       r.capped = c.capped;
       r.coinKind = 'water';
     }
@@ -306,13 +372,25 @@
     let r = { levelUp: false, stageUp: false, coins: 0, capped: false, coinKind: 'weight' };
     if (first) {
       const c = claimCoin('weight', date, 1);
+      const got = c.take ? grant(payDebt(date, COIN.weight), '체중 기록') : 0;
+      d.weightCoin = got;
       r = addExp(10);
-      r.coins = (r.coins || 0) + (c.take ? grant(COIN.weight, '체중 기록') : 0);
+      r.coins = (r.coins || 0) + got;
       r.capped = c.capped;
       r.coinKind = 'weight';
     }
     save();
     return r;
+  }
+  function removeWeight(date) {
+    const d = day(date);
+    if (d.weight == null) return { revoked: 0, short: 0, ok: true };
+    const got = d.weightCoin || 0;
+    d.weight = null;
+    d.weightCoin = 0;
+    const rv = got ? revokeCoin('weight', date, got, '체중 기록 삭제') : { revoked: 0, short: 0, ok: true };
+    save();
+    return rv;
   }
   function lastWeight(before) {
     const keys = Object.keys(S.days).filter(k => S.days[k].weight != null && (!before || k < before)).sort();
@@ -350,20 +428,26 @@
   function pushRecent(key) {
     S.recent = [key].concat(S.recent.filter(k => k !== key)).slice(0, 8);
   }
+  /* 최근 먹은 음식 — 목록에서 바로 다시 기록 */
+  function pushRecentFood(name) {
+    if (!name) return;
+    S.recentFoods = [name].concat(S.recentFoods.filter(n => n !== name)).slice(0, 10);
+  }
 
   function recordWorkoutEntry(item, date) {
     const d = day(date);
     const kcal = Math.max(0, Math.round(item.kcal || 0));
     const min = Math.max(0, Math.round(item.min || 0));
-    d.workouts.push({ id: item.id || '', name: item.name, kcal, min, kind: item.kind || 'routine', intensity: item.intensity || '', at: Date.now() });
+    const c = claimCoin('workout', date, 1);
+    const got = c.take ? grant(payDebt(date, COIN.workout), '운동 기록') : 0;
+    d.workouts.push({ id: item.id || '', name: item.name, kcal, min, kind: item.kind || 'routine', intensity: item.intensity || '', at: Date.now(), coinEarned: got });
     if (S.pet) S.pet.happy = Math.min(100, (S.pet.happy ?? 60) + 5);
     if (item.key) pushRecent(item.key);
-    const c = claimCoin('workout', date, 1);
-    const coins = c.take ? grant(COIN.workout, '운동 기록') : 0;
+    d.care.play = Math.min(CARE.maxPlay, (d.care.play || 0) + 1);
     const r = addExp(Math.max(4, Math.round(kcal / 3)));
     save();
     return {
-      kcal, min, exp: Math.max(4, Math.round(kcal / 3)), coins: coins + (r.coins || 0),
+      kcal, min, exp: Math.max(4, Math.round(kcal / 3)), coins: got + (r.coins || 0),
       capped: c.capped, coinKind: 'workout', levelUp: r.levelUp, stageUp: r.stageUp
     };
   }
@@ -407,12 +491,14 @@
   }
   function removeWorkout(at, date) {
     const d = day(date);
+    const hit = d.workouts.find(w => w.at === at);
     d.workouts = d.workouts.filter(w => w.at !== at);
+    const rv = hit && hit.coinEarned ? revokeCoin('workout', date, hit.coinEarned, '운동 기록 삭제') : { revoked: 0, short: 0, ok: true };
     save();
+    return rv;
   }
 
-  function totals(dateIso) {
-    const d = day(dateIso);
+  function totals(dateIso) {    const d = day(dateIso);
     const t = d.foods.reduce((a, f) => {
       a.kcal += f.kcal || 0; a.carb += f.carb || 0; a.protein += f.protein || 0; a.fat += f.fat || 0;
       return a;
@@ -469,10 +555,18 @@
   function adopt(id, nick) {
     S.pet = {
       id, nick: nick || '', adoptedAt: todayISO(), exp: 0, hunger: 75, happy: 65,
-      tick: Date.now(), records: 0
+      tick: Date.now(), records: 0, affection: 0, gifts: 0
     };
     if (!S.seen.includes(id)) S.seen.push(id);
+    let welcome = 0;
+    if (!S.welcomeBonusClaimed) {
+      S.welcomeBonusClaimed = true;
+      welcome = grant(WELCOME, '가입 축하 코인');
+      S.coinLog.push({ at: Date.now(), day: todayISO(), reason: '가입 축하', amount: 0 });
+      if (S.coinLog.length > 80) S.coinLog = S.coinLog.slice(-80);
+    }
     save();
+    return { welcome };
   }
   function canGraduate() { return S.pet && levelOf(S.pet.exp) >= 10; }
   function graduate() {
@@ -488,6 +582,116 @@
     return true;
   }
   function petOf(id) { return (window.PETS || []).find(p => p.id === id) || (window.PETS || [])[0]; }
+
+  /* ── 다마고치 돌보기 (밥·놀이·쓰다듬기) ────────────────── */
+  function careState(date) {
+    const d = day(date);
+    const feedMax = CARE.maxFeed, playMax = CARE.maxPlay;
+    const feedEarned = Math.min(feedMax, CARE.startFeed + (d.care.feed || 0));
+    const playEarned = Math.min(playMax, CARE.startPlay + (d.care.play || 0));
+    return {
+      feedLeft: Math.max(0, feedEarned - (d.care.feedUsed || 0)),
+      playLeft: Math.max(0, playEarned - (d.care.playUsed || 0)),
+      feedUsed: d.care.feedUsed || 0,
+      playUsed: d.care.playUsed || 0,
+      feedMax, playMax,
+      fed: (d.care.feedUsed || 0) > 0,
+      played: (d.care.playUsed || 0) > 0
+    };
+  }
+  function addAffection(n) {
+    if (!S.pet) return { affection: 0, gift: null };
+    S.pet.affection = Math.max(0, Math.min(CARE.goal, (S.pet.affection || 0) + Math.max(0, n)));
+    return { affection: S.pet.affection, gift: S.pet.affection >= CARE.goal ? rollGift() : null };
+  }
+  function petPet() {
+    const pet = S.pet;
+    if (!pet) return null;
+    pet.happy = Math.min(100, (pet.happy || 60) + 1);
+    const a = addAffection(CARE.petAffection);
+    const coins = 0; /* 쓰다듬기는 코인 없이 애정도만 올라갑니다 */
+    pet.tick = pet.tick || Date.now();
+    save();
+    return { affection: a.affection, gift: a.gift, happy: pet.happy, coins };
+  }
+  function useCareTicket(kind, date) {
+    const d = day(date);
+    const cs = careState(date);
+    const key = kind === 'feed' ? 'feed' : 'play';
+    if ((key === 'feed' ? cs.feedLeft : cs.playLeft) <= 0) {
+      return { ok: false, reason: 'empty', state: cs };
+    }
+    if (key === 'feed') d.care.feedUsed = (d.care.feedUsed || 0) + 1;
+    else d.care.playUsed = (d.care.playUsed || 0) + 1;
+    const gain = key === 'feed' ? CARE.feedAffection : CARE.playAffection;
+    const coins = grant(key === 'feed' ? CARE.feedCoins : CARE.playCoins, key === 'feed' ? '밥 주기' : '놀아주기');
+    const a = addAffection(gain);
+    if (S.pet) {
+      if (key === 'feed') {
+        S.pet.hunger = Math.min(100, (S.pet.hunger ?? 70) + 18);
+        S.pet.happy = Math.min(100, (S.pet.happy ?? 60) + 4);
+      } else {
+        S.pet.happy = Math.min(100, (S.pet.happy ?? 60) + 10);
+        S.pet.hunger = Math.max(0, (S.pet.hunger ?? 70) - 3);
+      }
+    }
+    save();
+    return { ok: true, affection: a.affection, gift: a.gift, coins, state: careState(date) };
+  }
+  function feedPet(date) { return useCareTicket('feed', date); }
+  function playPet(date) { return useCareTicket('play', date); }
+
+  /* ── 애정도 선물 ──────────────────────────────────────── */
+  const GIFTS = [
+    { key: 'snack', name: '달콤 간식', emoji: '🍓', desc: '포만감 +25 · 행복도 +8' },
+    { key: 'toy', name: '반짝 장난감', emoji: '🎀', desc: '오늘 놀아주기 1회권' },
+    { key: 'pouch', name: '반짝 코인 주머니', emoji: '🪙', desc: '코인 +3~8' },
+    { key: 'star', name: '성장 별사탕', emoji: '⭐', desc: '경험치 +15' },
+    { key: 'clover', name: '행운의 클로버', emoji: '🍀', desc: '애정도 +20 · 경험치 +10' }
+  ];
+  function giftInfo(key) { return GIFTS.find(g => g.key === key) || null; }
+  function rollGift() {
+    if (!S.pet) return null;
+    const g = GIFTS[Math.floor(Math.random() * GIFTS.length)];
+    const item = { uid: 'g' + Date.now().toString(36) + Math.floor(Math.random() * 99), key: g.key, at: Date.now() };
+    S.bag.push(item);
+    S.bag = S.bag.slice(-40);
+    S.pet.affection = Math.max(0, (S.pet.affection || 0) - CARE.goal);
+    S.pet.gifts = (S.pet.gifts || 0) + 1;
+    save();
+    return Object.assign({ uid: item.uid }, g);
+  }
+  function bagList() {
+    return S.bag.map(it => Object.assign({ uid: it.uid, at: it.at }, giftInfo(it.key) || { key: it.key, name: '선물', emoji: '🎁', desc: '' }));
+  }
+  function useItem(uid, date) {
+    const idx = S.bag.findIndex(x => x.uid === uid);
+    if (idx < 0) return { ok: false };
+    const it = S.bag[idx];
+    const info = giftInfo(it.key);
+    S.bag.splice(idx, 1);
+    const out = { ok: true, key: it.key, name: info ? info.name : '선물', coins: 0, exp: 0, affection: 0 };
+    if (it.key === 'snack' && S.pet) {
+      S.pet.hunger = Math.min(100, (S.pet.hunger ?? 70) + 25);
+      S.pet.happy = Math.min(100, (S.pet.happy ?? 60) + 8);
+    } else if (it.key === 'toy') {
+      const d = day(date || todayISO());
+      d.care.play = (d.care.play || 0) + 1;
+    } else if (it.key === 'pouch') {
+      out.coins = 3 + Math.floor(Math.random() * 6);
+      grant(out.coins, '선물 코인 주머니');
+    } else if (it.key === 'star') {
+      out.exp = 15;
+      addExp(15);
+    } else if (it.key === 'clover') {
+      out.exp = 10;
+      addExp(10);
+      const a = addAffection(20);
+      out.affection = a.affection;
+    }
+    save();
+    return out;
+  }
 
   /* ── 작위 ─────────────────────────────────────────────── */
   function rankInfo() {
@@ -652,13 +856,14 @@
   function reset() { S = defaultState(); save(); }
 
   window.POMIBIT = {
-    KEY, PHASES, LEVEL_EXP, STAGE_NAMES,
+    KEY, PHASES, LEVEL_EXP, STAGE_NAMES, COIN, CARE,
     get state() { return S; },
     save, day, todayISO, addDays, daysBetween, iso, parseISO, normDate, won,
     cycleDay, phaseOfDay, phaseOn, currentPhase, nextPeriod, fertileWindow, dateMeta, ovulationDay, phaseDays, setCycleStart,
     targetKcal, macros,
-    grant, spend, coinsToday, COIN_CAP: CAP, claimCoin, coinUsed, coinLeft,
-    recordFood, removeFood, addWater, setWeight, lastWeight, weightSeries, setCondition,
+    grant, spend, coinsToday, COIN_CAP: CAP, claimCoin, coinUsed, coinLeft, revokeCoin, payDebt,
+    recordFood, removeFood, addWater, setWeight, removeWeight, lastWeight, weightSeries, setCondition,
+    careState, feedPet, playPet, petPet, addAffection, GIFTS, giftInfo, bagList, useItem, pushRecentFood,
     estimateKcal, recordWorkoutEntry, completeWorkout, addCustom, findWorkout, toggleFav, removeWorkout,
     totals, hasRecord, streak, addExp,
     levelOf, stageOf, stageName, levelProgress, petStage, petTick, petDays, adopt, canGraduate, graduate, petOf,

@@ -21,7 +21,15 @@
     onboarding: false,
     adoptPick: null,
     customIntensity: 'mid',
-    evo: null
+    evo: null,
+    foodCat: 'all'
+  };
+
+  /* ── 무대 위 캐릭터 상태 ───────────────────────────────── */
+  const actor = { state: 'idle', x: 50, dir: 1, timer: null, busy: false };
+  const STATE_LABEL = {
+    idle: '가만히 쉬는 중', walk: '돌아다니는 중', eat: '밥 먹는 중',
+    play: '신나게 노는 중', sleep: '자는 중', hungry: '배고파하는 중'
   };
 
   /* ── 유틸 ───────────────────────────────────────────── */
@@ -75,6 +83,13 @@
     if (r.capped) return (r.coins > 0 ? coinGain(r.coins) : '') + ' · ' + (CAP_TEXT[r.coinKind] || '오늘 코인은 모두 받았어요');
     return coinGain(r.coins);
   }
+  /* 기록을 지울 때 코인을 돌려놓았는지 안내 */
+  function revokeNote(rv) {
+    if (!rv) return '';
+    if (rv.revoked) return ' · 코인 ' + rv.revoked + '개 돌려놓음';
+    if (rv.short) return ' · 이미 코인을 써서 돌려놓지 못했어요(다음 기록에서 차감)';
+    return '';
+  }
   function firstAdoptState(S) { return !S.pet && S.seen.length === 0 && S.album.length === 0; }
 
   function expResult(r) {
@@ -104,6 +119,8 @@
     view.innerHTML = fn();
     bindInputs();
     if (keepScroll) view.scrollTop = y;
+    if (state.tab === 'home' && P.state.pet) actorStart();
+    else clearTimeout(actor.timer);
   }
   function updateTop() {
     const el = document.getElementById('coinNum');
@@ -138,6 +155,9 @@
     const pet = P.state.pet;
     if (!pet) return '';
     const t = P.totals(date);
+    if (actor.state === 'sleep') return '쿨쿨… ' + (nightNow() ? '밤이라 자는 중이에요' : '잠깐 졸고 있어요');
+    if (actor.state === 'eat') return '냠냠, 맛있어요!';
+    if (actor.state === 'play') return '신나요! 하나 더 놀아요!';
     if (pet.hunger < 25) return '배에서 꼬르륵… 밥 시간이에요!';
     if (pet.happy < 30) return '심심해요, 잠깐 놀아줄래요?';
     if (P.levelOf(pet.exp) >= 10) return '다 컸어요! 졸업 앨범에 남길까요?';
@@ -150,6 +170,127 @@
     }
     if (stage === 3) return '완성체가 되어 빛이 나요 ✨';
     return isToday ? '기록해줘서 고마워요. 같이 조금씩 가요!' : '그날 기록을 채워볼래요?';
+  }
+
+  /* ── 무대(다마고치) ───────────────────────────────────── */
+  function nightNow() { const h = new Date().getHours(); return h >= 22 || h < 6; }
+  function rand(a, b) { return a + Math.random() * (b - a); }
+
+  function actorEl() { return document.getElementById('actor'); }
+  function paintActor() {
+    const el = actorEl();
+    if (!el) return;
+    el.dataset.state = actor.state;
+    el.dataset.dir = actor.dir < 0 ? '-1' : '1';
+    el.style.setProperty('--ax', actor.x + '%');
+    const chip = document.getElementById('stateChip');
+    if (chip) chip.textContent = STATE_LABEL[actor.state] || '';
+    const bub = document.querySelector('.bubble');
+    if (bub) bub.textContent = bubbleText(state.date);
+    const fx = document.getElementById('actorFx');
+    if (fx) {
+      fx.innerHTML = '';
+      if (actor.state === 'sleep') {
+        for (let i = 0; i < 3; i++) {
+          const z = document.createElement('span');
+          z.className = 'fx-z';
+          z.textContent = 'Z';
+          z.style.animationDelay = (i * 0.55) + 's';
+          fx.appendChild(z);
+        }
+      } else if (actor.state === 'hungry') {
+        const s = document.createElement('span');
+        s.className = 'fx-sweat';
+        s.textContent = '💧';
+        fx.appendChild(s);
+      }
+    }
+  }
+  function setActor(st) {
+    actor.state = st;
+    paintActor();
+  }
+  function walkTo(x) {
+    const el = actorEl();
+    if (!el) return;
+    actor.dir = x >= actor.x ? 1 : -1;
+    actor.x = x;
+    actor.state = 'walk';
+    paintActor();
+  }
+  function actorTick() {
+    clearTimeout(actor.timer);
+    if (state.tab !== 'home' || !P.state.pet || actor.busy || !actorEl()) return;
+    const pet = P.state.pet;
+    const cs = P.careState(state.date);
+    const roll = Math.random();
+    if (nightNow() && roll < 0.55) setActor('sleep');
+    else if ((pet.happy < 20 || pet.hunger < 20) && roll < 0.5) setActor('sleep');
+    else if (cs.feedLeft > 0 && !cs.fed && roll < 0.24) setActor('hungry');
+    else if (roll < 0.62) walkTo(rand(22, 78));
+    else setActor('idle');
+    actor.timer = setTimeout(actorTick, 2400 + Math.random() * 2400);
+  }
+  function actorStart() {
+    if (state.tab !== 'home' || !P.state.pet) return;
+    actor.x = 50; actor.dir = 1; actor.busy = false;
+    actor.state = nightNow() ? 'sleep' : 'idle';
+    paintActor();
+    clearTimeout(actor.timer);
+    actor.timer = setTimeout(actorTick, 1600);
+  }
+  function fxBurst(kind, n) {
+    const scene = document.getElementById('scene');
+    if (!scene) return;
+    const chars = { heart: '♥', note: '♪', sparkle: '✦', crumb: '·' };
+    for (let i = 0; i < (n || 3); i++) {
+      const el = document.createElement('span');
+      el.className = 'fx-pop ' + kind;
+      el.textContent = chars[kind] || '♥';
+      el.style.left = (32 + Math.random() * 36) + '%';
+      el.style.bottom = (36 + Math.random() * 22) + '%';
+      el.style.animationDelay = (i * 0.1) + 's';
+      scene.appendChild(el);
+      setTimeout(() => el.remove(), 1500);
+    }
+  }
+  function propEl(kind) {
+    const pet = P.state.pet;
+    if (!pet) return null;
+    const play = window.petPlay(pet.id);
+    const name = kind === 'food' ? play.food : play.toy;
+    const el = document.getElementById('actorProp');
+    if (!el) return null;
+    el.src = 'assets/sprites/props/' + name + '.png';
+    el.dataset.kind = kind;
+    el.hidden = false;
+    return el;
+  }
+  function playCareAnim(kind) {
+    actor.busy = true;
+    clearTimeout(actor.timer);
+    const el = actorEl();
+    if (!el) { actor.busy = false; return; }
+    el.dataset.state = kind;
+    const chip = document.getElementById('stateChip');
+    if (chip) chip.textContent = STATE_LABEL[kind] || '';
+    const bub = document.querySelector('.bubble');
+    if (bub) bub.textContent = bubbleText(state.date);
+    const prop = propEl(kind);
+    if (prop) { prop.classList.remove('pop'); void prop.offsetWidth; prop.classList.add('pop'); }
+    if (kind === 'eat') {
+      setTimeout(() => fxBurst('crumb', 4), 500);
+      setTimeout(() => fxBurst('heart', 2), 1400);
+    } else {
+      setTimeout(() => fxBurst('note', 3), 300);
+      setTimeout(() => fxBurst('sparkle', 2), 1200);
+    }
+    setTimeout(() => {
+      if (prop) prop.hidden = true;
+      actor.busy = false;
+      setActor('idle');
+      render(true);
+    }, kind === 'eat' ? 2600 : 2400);
   }
 
   function sceneHTML() {
@@ -167,17 +308,21 @@
     const body = pet ? `
         <div class="bubble">${esc(bubbleText(date))}</div>
         <div class="hab-name"><img src="${ico('leaf')}" alt="" />${esc(hab.label)}</div>
-        <div class="pet-wrap st-${stage}" data-act="petTap" id="petWrap" aria-label="${esc(name)} 쓰다듬기">
+        <div class="actor st-${stage}" id="actor" data-act="petTap" data-state="${actor.state}" data-dir="${actor.dir < 0 ? '-1' : '1'}" style="--ax:${actor.x}%" aria-label="${esc(name)} 쓰다듬기">
           <span class="pet-halo" aria-hidden="true"></span>
           <span class="pet-aura" aria-hidden="true"></span>
-          <span class="pet-spark s1" aria-hidden="true">✦</span>
-          <span class="pet-spark s2" aria-hidden="true">✦</span>
-          <span class="pet-spark s3" aria-hidden="true">✧</span>
-          <img src="${petImg(pet.id, stage)}" alt="${esc(name)}" />
+          <div class="actor-flip">
+            <img class="actor-img" src="${petImg(pet.id, stage)}" alt="${esc(name)}" draggable="false" />
+          </div>
           ${stage === 3 ? '<span class="pet-crown" aria-hidden="true"><img src="' + ico('crown') + '" alt="" /></span>' : ''}
           ${stage === 2 ? '<span class="pet-ribbon" aria-hidden="true"><img src="' + ico('ribbon') + '" alt="" /></span>' : ''}
+          <img class="actor-prop" id="actorProp" alt="" hidden />
+          <span class="actor-fx" id="actorFx" aria-hidden="true"></span>
         </div>
-        <div class="pet-name">${esc(name)} <span class="lv">Lv.${lv}</span> <span class="stage-tag s${stage}">${P.stageName(stage)}</span></div>` : `
+        <div class="scene-foot">
+          <span class="pet-name">${esc(name)} <span class="lv">Lv.${lv}</span> <span class="stage-tag s${stage}">${P.stageName(stage)}</span></span>
+          <button class="state-chip" id="stateChip" data-act="stateSheet">${STATE_LABEL[actor.state] || '가만히 쉬는 중'}</button>
+        </div>` : `
         <div class="scene-empty">
           <div class="big">아직 농장이 비어 있어요</div>
           <div class="small muted">50종 중 한 친구를 맞이하면<br/>기록할 때마다 같이 자라요.</div>
@@ -193,6 +338,28 @@
           <span class="scene-chip"><img src="${ico('water')}" alt="" />${t.water}ml</span>
         </div>
         ${body}
+      </div>`;
+  }
+
+  /* ── 다마고치 돌보기 바 ───────────────────────────────── */
+  function careBar() {
+    const cs = P.careState(state.date);
+    const play = window.petPlay(P.state.pet.id);
+    const off = (n) => (n ? '' : ' off');
+    return `
+      <div class="care-bar">
+        <button class="care-btn feed${off(cs.feedLeft)}" data-act="feedPet" aria-label="밥 주기">
+          <img class="care-ico" src="assets/sprites/props/ricebowl.png" alt="" />
+          <span class="care-txt"><b>밥 주기</b><i>${cs.feedLeft}/${cs.feedMax}</i></span>
+        </button>
+        <button class="care-btn play${off(cs.playLeft)}" data-act="playPet" aria-label="놀아주기">
+          <img class="care-ico" src="assets/sprites/props/${play.toy}.png" alt="" />
+          <span class="care-txt"><b>놀아주기</b><i>${cs.playLeft}/${cs.playMax}</i></span>
+        </button>
+        <button class="care-btn pat" data-act="petTap" aria-label="쓰다득기">
+          <img class="care-ico" src="${ico('heart')}" alt="" />
+          <span class="care-txt"><b>쓰다듬기</b><i>+${P.CARE.petAffection}</i></span>
+        </button>
       </div>`;
   }
 
@@ -217,10 +384,18 @@
       ${dateBar()}
       ${sceneHTML()}
       ${pet ? `<div class="pet-status">
-        <div class="ps-item"><span class="ps-label">포만감</span><span class="meter-track"><i class="meter-fill hunger" style="width:${Math.round(pet.hunger)}%"></i></span></div>
-        <div class="ps-item"><span class="ps-label">행복도</span><span class="meter-track"><i class="meter-fill happy" style="width:${Math.round(pet.happy)}%"></i></span></div>
-        <span class="ps-streak">${P.streak() ? P.streak() + '일 연속' : '첫 기록'}</span>
+        <div class="ps-row">
+          <div class="ps-item"><span class="ps-label">포만감</span><span class="meter-track"><i class="meter-fill hunger" style="width:${Math.round(pet.hunger)}%"></i></span></div>
+          <div class="ps-item"><span class="ps-label">행복도</span><span class="meter-track"><i class="meter-fill happy" style="width:${Math.round(pet.happy)}%"></i></span></div>
+          <span class="ps-streak">${P.streak() ? P.streak() + '일 연속' : '첫 기록'}</span>
+        </div>
+        <div class="ps-row">
+          <div class="ps-item"><span class="ps-label">애정도</span><span class="meter-track"><i class="meter-fill aff" style="width:${Math.round(pet.affection || 0)}%"></i></span><b class="aff-num">${Math.round(pet.affection || 0)}</b></div>
+          <button class="bag-btn" data-act="bagSheet" aria-label="선물 보관함"><img src="${ico('ribbon')}" alt="" />${P.state.bag.length}</button>
+        </div>
       </div>` : ''}
+
+      ${pet ? careBar() : ''}
 
       <div class="quick">
         <button data-act="water"><img src="${ico('water')}" alt="" /><b>물 +200</b>${Math.round(t.water / 200)}잔</button>
@@ -431,7 +606,9 @@
           <span>새 모습 진화 <b>+${C.stage}</b><i>단계마다</i></span>
           <span>졸업 <b>+${C.graduate}</b><i>한 번</i></span>
         </div>
-        <div class="note" style="margin-top:8px">같은 날 여러 번 기록해도 위 횟수까지만 코인이 쌓여요. 기록 자체는 계속할 수 있어요.<br/>오늘 모은 코인 <b>+${fmt(Math.max(0, P.coinsToday()))}</b> · 상점 가격은 매일 같아요(첫 번째 친구가 가장 싸요).</div>`;
+        <div class="note" style="margin-top:8px">같은 날 여러 번 기록해도 위 횟수까지만 코인이 쌓여요. 기록 자체는 계속할 수 있어요.
+          <br/>기록을 지우면 받은 코인을 돌려놓고 다시 기록할 수 있어요. 이미 코인을 다 쓴 뒤라 돌려놓을 수 없으면, 그만큼은 다음 기록에서 차감돼요.
+          <br/>오늘 모은 코인 <b>+${fmt(Math.max(0, P.coinsToday()))}</b> · 상점 가격은 매일 같아요(첫 번째 친구가 가장 싸요).</div>`;
   }
 
   function dexHTML() {
@@ -766,16 +943,45 @@
   }
 
   /* ── 기록(식단) ───────────────────────────────────────── */
-  function foodResults() {
-    const q = state.foodQuery.trim();
-    if (!q) return '';
-    const hits = window.FOODS.filter(f => f.name.includes(q) || f.tags.includes(q)).slice(0, 8);
-    if (!hits.length) return `<div class="empty">'${esc(q)}' 검색 결과가 없어요. 직접 입력으로 추가해 주세요.</div>`;
-    return `<div class="search-results">${hits.map(f => `
+  function foodMatch(f, q) {
+    if (!q) return true;
+    if (f.name.includes(q) || f.tags.includes(q) || f.serving.includes(q)) return true;
+    const nq = normQuery(q).replace(/\s+/g, '');
+    if (nq && isConsonantQuery(nq) && choseong(f.name).replace(/\s+/g, '').includes(nq)) return true;
+    return false;
+  }
+
+  function foodHit(f) {
+    return `
       <button class="food-hit" data-act="addFood" data-name="${esc(f.name)}" data-kcal="${f.kcal}" data-carb="${f.carb}" data-protein="${f.protein}" data-fat="${f.fat}" data-serving="${esc(f.serving)}">
         <span class="nm">${esc(f.name)}<small>${esc(f.serving)} · 탄 ${f.carb} 단 ${f.protein} 지 ${f.fat}</small></span>
         <span class="kc">${f.kcal}kcal</span><span class="plus">+</span>
-      </button>`).join('')}</div>`;
+      </button>`;
+  }
+
+  function foodResults() {
+    const q = state.foodQuery.trim();
+    const cat = state.foodCat || 'all';
+    const cats = window.FOOD_CATS || [];
+    const chips = `<div class="cat-scroll">` +
+      `<button class="filter-chip ${cat === 'all' ? 'on' : ''}" data-act="foodCat" data-key="all">전체 ${window.FOODS.length}</button>` +
+      cats.map(c => `<button class="filter-chip ${cat === c.key ? 'on' : ''}" data-act="foodCat" data-key="${c.key}">${esc(c.label)}</button>`).join('') +
+      `</div>`;
+
+    if (!q) {
+      const recents = (P.state.recentFoods || []).map(name => window.foodByName(name)).filter(Boolean).slice(0, 8);
+      const pool = window.FOODS.filter(f => cat === 'all' || f.cat === cat);
+      const recent = recents.length
+        ? `<div class="chip-label">최근 먹은 것</div><div class="recent-food">${recents.map(f => `<button class="rf-chip" data-act="addFood" data-name="${esc(f.name)}" data-kcal="${f.kcal}" data-carb="${f.carb}" data-protein="${f.protein}" data-fat="${f.fat}" data-serving="${esc(f.serving)}">${esc(f.name)} <i>${f.kcal}</i></button>`).join('')}</div>`
+        : `<div class="chip-label">이런 음식은 어때요</div><div class="recent-food">${pool.slice(0, 6).map(f => `<button class="rf-chip" data-act="addFood" data-name="${esc(f.name)}" data-kcal="${f.kcal}" data-carb="${f.carb}" data-protein="${f.protein}" data-fat="${f.fat}" data-serving="${esc(f.serving)}">${esc(f.name)} <i>${f.kcal}</i></button>`).join('')}</div>`;
+      return chips + recent;
+    }
+
+    const hits = window.FOODS.filter(f => (cat === 'all' || f.cat === cat) && foodMatch(f, q)).slice(0, 40);
+    const body = hits.length
+      ? `<div class="search-results">${hits.map(foodHit).join('')}</div>`
+      : `<div class="empty">'${esc(q)}' 검색 결과가 없어요. 아래 직접 입력으로 추가해 주세요.</div>`;
+    return chips + `<div class="tiny muted" style="margin:2px 0 0">${hits.length}개 찾았어요</div>` + body;
   }
 
   function waterCoinNote(date) {
@@ -859,7 +1065,7 @@
 
       <div class="card">
         <div class="card-title"><img src="${ico('food')}" alt="" />음식 추가 <span class="more">${window.FOODS.length}종 빠른 검색</span></div>
-        <input class="input" id="foodSearch" type="search" placeholder="예: 김밥, 닭가슴살, 라떼" value="${esc(state.foodQuery)}" />
+        <input class="input" id="foodSearch" type="search" placeholder="예: 김밥, 마라탕, 닭가슴살, ㄱㅂ" value="${esc(state.foodQuery)}" autocomplete="off" />
         <div id="foodResults">${foodResults()}</div>
         <button class="btn ghost block sm" style="margin-top:9px" data-act="customFood">목록에 없는 음식 직접 입력</button>
       </div>
@@ -921,7 +1127,8 @@
         <div class="field"><label for="wIn">체중</label><input id="wIn" type="number" inputmode="decimal" step="0.1" min="25" max="200" placeholder="${last ? last.toFixed(1) : '55.0'}" value="${d.weight != null ? d.weight : ''}" /><span class="small muted">kg</span></div>
       </div>
       <button class="btn primary block" data-act="saveWeight" style="margin-top:10px">저장</button>
-      <div class="note center" style="margin-top:8px">아침 공복에 재면 가장 일정해요. 기록하면 친구가 경험치와 코인을 받아요.</div>
+      ${d.weight != null ? `<button class="btn ghost block sm" data-act="delWeight" style="margin-top:6px;color:var(--pink-ink)">이 날 체중 기록 삭제</button>` : ''}
+      <div class="note center" style="margin-top:8px">아침 공복에 재면 가장 일정해요. 기록하면 친구가 경험치와 코인을 받아요.<br/>삭제하면 받은 코인은 돌려놓아요(이미 썼다면 재지급되지 않아요).</div>
     `);
   }
 
@@ -967,8 +1174,47 @@
     `);
   }
 
-  function petDetailSheet(id) {
-    const p = P.petOf(id);
+  /* ── 애정도 선물·보관함·상태 ────────────────────── */
+  function giftSheet(g) {
+    openSheet('선물을 줬어요!', `
+      <div class="gift-card">
+        <div class="gift-emoji">${g.emoji || '🎁'}</div>
+        <div class="gift-name">${esc(g.name)}</div>
+        <div class="gift-desc">${esc(g.desc || '')}</div>
+      </div>
+      <button class="btn primary block" data-act="closeSheet" style="margin-top:10px">받기</button>
+      <button class="btn ghost block sm" data-act="bagSheet" style="margin-top:6px">보관함에서 보기</button>
+      <div class="note center" style="margin-top:8px">선물을 쓰면 친구가 바로 기뻐해요. 보관함에서 꺼내 쓰세요.</div>
+    `);
+  }
+
+  function bagSheet() {
+    const items = P.bagList();
+    openSheet('선물 보관함', items.length ? `
+      <div class="sheet-date">애정도가 100% 찰 때마다 친구가 선물을 줘요</div>
+      ${items.slice().reverse().map(it => `
+        <div class="bag-row">
+          <span class="bag-emoji">${it.emoji || '🎁'}</span>
+          <div class="bag-nm">${esc(it.name)}<small>${esc(it.desc || '')}</small></div>
+          <button class="btn sm primary" data-act="useItem" data-uid="${it.uid}">사용</button>
+        </div>`).join('')}
+      <div class="note" style="margin-top:8px">사용한 선물은 바로 효과가 적용돼요.</div>
+    ` : `<div class="empty">아직 받은 선물이 없어요</div><div class="note center">밥 주기·놀아주기·쓰다듬기로 애정도를 100까지 채워보세요.</div>`);
+  }
+
+  function stateSheet() {
+    const pet = P.state.pet;
+    if (!pet) return;
+    openSheet('지금 ' + petName() + '는', `
+      <div class="sheet-date">${STATE_LABEL[actor.state] || ''}</div>
+      <div class="state-grid">
+        ${Object.keys(STATE_LABEL).map(k => `<button class="state-pick ${actor.state === k ? 'on' : ''}" data-act="setState" data-key="${k}">${STATE_LABEL[k]}</button>`).join('')}
+      </div>
+      <div class="note" style="margin-top:9px">받은 소품: 밥 <b>${esc(window.petPlay(pet.id).foodName)}</b> · 장난감 <b>${esc(window.petPlay(pet.id).toyName)}</b><br/>밤(22시~06시)에는 알아서 잔다요. 낮에 자는 모습이나 배고픈 모습을 눌러 구경할 수 있어요.</div>
+    `);
+  }
+
+  function petDetailSheet(id) {    const p = P.petOf(id);
     const S = P.state;
     const seen = S.seen.includes(id);
     const album = S.album.filter(a => a.id === id);
@@ -1459,30 +1705,76 @@
         render(); expResult(r); toast('물 200ml 추가' + coinNote(r));
         break;
       }
-      case 'waterMinus': { P.addWater(-200, state.date); render(); break; }
+      case 'waterMinus': {
+        const r = P.addWater(-200, state.date);
+        render();
+        if (r.revoked) toast('물 200ml 취소 · 코인 ' + r.revoked + '개 돌려밭음');
+        else if (r.short) toast('물 코인은 이미 썼으니 돌려밭지 못해요(재적립 없음)');
+        else toast('물 200ml 취소');
+        break;
+      }
 
+      case 'feedPet': {
+        const r = P.feedPet(state.date);
+        if (!r.ok) { toast('밥 줄 이용권이 없어요 · 식단·물을 기록하면 채워져요'); break; }
+        playCareAnim('eat');
+        updateTop();
+        toast('밥을 맛있게 먹었어요 · 애정도 ' + r.affection + '%' + (r.coins ? ' · +' + r.coins + '코인' : ''));
+        if (r.gift) setTimeout(() => giftSheet(r.gift), 2800);
+        break;
+      }
+      case 'playPet': {
+        const r = P.playPet(state.date);
+        if (!r.ok) { toast('놀아줄 이용권이 없어요 · 운동을 기록하면 채워져요'); break; }
+        playCareAnim('play');
+        updateTop();
+        toast('같이 신나게 놀았어요 · 애정도 ' + r.affection + '%' + (r.coins ? ' · +' + r.coins + '코인' : ''));
+        if (r.gift) setTimeout(() => giftSheet(r.gift), 2600);
+        break;
+      }
       case 'petTap': {
         const pet = S.pet; if (!pet) break;
-        pet.happy = Math.min(100, (pet.happy || 60) + 1);
-        P.save();
-        const wrap = document.getElementById('petWrap');
+        const r = P.petPet();
+        const wrap = document.getElementById('actor');
         if (wrap) {
           wrap.classList.add('happy');
-          setTimeout(() => wrap.classList.remove('happy'), 1000);
+          setTimeout(() => wrap.classList.remove('happy'), 900);
         }
-        const scene = document.getElementById('scene');
-        if (scene) {
-          for (let i = 0; i < 3; i++) {
-            const h = document.createElement('span');
-            h.className = 'heart-pop';
-            h.textContent = '♥';
-            h.style.left = (38 + Math.random() * 30) + '%';
-            h.style.bottom = (42 + Math.random() * 18) + '%';
-            h.style.animationDelay = (i * 0.12) + 's';
-            scene.appendChild(h);
-            setTimeout(() => h.remove(), 1200);
-          }
+        fxBurst('heart', 3);
+        if (modal.hidden) {
+          const aff = document.querySelector('.meter-fill.aff');
+          if (aff) aff.style.width = Math.round(r.affection) + '%';
+          const num = document.querySelector('.aff-num');
+          if (num) num.textContent = Math.round(r.affection);
+        } else {
+          render(true);
         }
+        if (r.gift) setTimeout(() => giftSheet(r.gift), 700);
+        break;
+      }
+      case 'stateSheet': stateSheet(); break;
+      case 'setState': {
+        const k = el.dataset.key;
+        closeSheet();
+        actor.busy = true;
+        setActor(k);
+        setTimeout(() => { actor.busy = false; actor.timer = setTimeout(actorTick, 2000); }, 4000);
+        break;
+      }
+      case 'bagSheet': bagSheet(); break;
+      case 'useItem': {
+        const r = P.useItem(el.dataset.uid, state.date);
+        if (!r.ok) { toast('이미 사용했어요'); break; }
+        bagSheet();
+        updateTop();
+        toast(r.name + ' 사용' + (r.coins ? ' · +' + r.coins + '코인' : '') + (r.exp ? ' · 경험치 +' + r.exp : ''));
+        break;
+      }
+      case 'foodCat': {
+        state.foodCat = el.dataset.key;
+        const box = document.getElementById('foodResults');
+        if (box) box.innerHTML = foodResults();
+        else render(true);
         break;
       }
 
@@ -1577,7 +1869,12 @@
         toast(item.name + ' ' + item.kcal + 'kcal 기록' + coinNote(res));
         break;
       }
-      case 'delWorkout': P.removeWorkout(Number(el.dataset.at), state.date); render(); toast('운동 기록을 지웠어요'); break;
+      case 'delWorkout': {
+        const rv = P.removeWorkout(Number(el.dataset.at), state.date);
+        render();
+        toast('운동 기록을 지웠어요' + revokeNote(rv));
+        break;
+      }
 
       case 'calPrev': state.cycleCursor = new Date(state.cycleCursor.getFullYear(), state.cycleCursor.getMonth() - 1, 1); render(); break;
       case 'calNext': {
@@ -1645,7 +1942,18 @@
         render(); expResult(r); toast(el.dataset.name + ' ' + el.dataset.kcal + 'kcal 기록' + coinNote(r));
         break;
       }
-      case 'delFood': P.removeFood(Number(el.dataset.at), state.date); render(); toast('기록을 지웠어요'); break;
+      case 'delFood': {
+        const rv = P.removeFood(Number(el.dataset.at), state.date);
+        render();
+        toast('기록을 지웠어요' + revokeNote(rv));
+        break;
+      }
+      case 'delWeight': {
+        const rv = P.removeWeight(state.date);
+        closeSheet(); render();
+        toast('체중 기록을 지웠어요' + revokeNote(rv));
+        break;
+      }
       case 'customFood': customFoodSheet(); break;
       case 'saveCustomFood': {
         const name = (document.getElementById('cName') || {}).value;
@@ -1707,9 +2015,23 @@
         const nick = ((document.getElementById('petNick') || {}).value || '').trim();
         const start = (document.getElementById('onbStart') || {}).value;
         if (start) P.setCycleStart(start); else P.save();
-        P.adopt(state.adoptPick, nick);
+        const res = P.adopt(state.adoptPick, nick);
         closeSheet(); render();
-        toast(nick ? nick + '와 함께 시작해요!' : '새 친구와 함께 시작해요!');
+        updateTop();
+        if (res && res.welcome) {
+          toast('가입 축하 코인 +' + res.welcome + '개! ' + (nick ? nick + '' : '새 친구') + '와 함께 시작해요!');
+          setTimeout(() => openSheet('가입 축하 코인 +' + res.welcome, `
+            <div class="gift-card">
+              <div class="gift-emoji">🪙</div>
+              <div class="gift-name">가입 축하 코인 +${res.welcome}</div>
+              <div class="gift-desc">처음 만난 기념으로 드려요. 농장 상점에서 새 친구를 맞이하거나, 친구를 다시 키울 때 쓸 수 있어요.</div>
+            </div>
+            <button class="btn primary block" data-act="closeSheet" style="margin-top:10px">좋아요</button>
+            <div class="note center" style="margin-top:8px">지금 쓰지 않아도 사라지지 않아요.</div>
+          `), 500);
+        } else {
+          toast(nick ? nick + '와 함께 시작해요!' : '새 친구와 함께 시작해요!');
+        }
         break;
       }
       case 'graduate': {
