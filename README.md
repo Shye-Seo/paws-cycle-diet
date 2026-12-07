@@ -20,6 +20,8 @@
 
 ## 무엇을 할 수 있나요
 
+> 2.2에서 150개 스프라이트를 전수 보수했습니다(배경 크림색 헤일로 제거, 26색 팔레트, 무손실 WebP, 눈 하이라이트 대칭). 전/후 비교: `docs/sprite-repair.jpg` (위쪽 이전 · 아래쪽 2.2)
+
 ### 1. 같이 자라는 도트펫 50종 · 3단계 진화
 - 50종 × 3단계(아기 → 성장기 → 완성체) = **150개 스프라이트**. 16비트 픽셀아트 시트를 생성해 개별 크롭·배경 투명화한 에셋입니다.
 - 단계가 오를수록 **크기·포즈·장식·연출**이 확실히 달라집니다.
@@ -124,12 +126,14 @@ css/app.css             픽셀 UI · 세이프 에어리어 · 서식지 무대 
 js/config.js            앱 이름(APP_CONFIG.name)·코인·상점 설정
 js/data-pets.js         50종 도감 데이터 (이름·설명·색)
 js/data-farm.js         작위 9단계 · 서식지 6종 · 동물별 서식지
-js/data-foods.js        한국 음식 103종 (1인분 kcal·탄단지)
+js/data-foods.js        한국 음식 253종 5개 카테고리 (1인분 kcal·탄단지)
+js/data-play.js         캐릭터별 밥·장난감 소품 매핑 (50종)
 js/data-routines.js     운동 41종 + 단계별 동작·주의 부위·필터 태그
-js/core.js              localStorage 상태 · 주기 계산 · 성장/졸업 · 작위·코인 · 상점 · 안전 필터 · Gemini 호출 · 백업
-js/app.js               화면 렌더 · 날짜 기록 · 타이머 · 모달 · 이벤트
-assets/sprites/pets/    150 스프라이트 (id-1|2|3.webp)
-assets/sprites/thumbs/  도감용 완성체 썸네일 50
+js/core.js              localStorage 상태 · 주기 계산 · 성장/졸업 · 작위·코인(회수·빚) · 돌보기·애정도·선물 · 상점 · 안전 필터 · Gemini 호출 · 백업
+js/app.js               화면 렌더 · 다마고치 무대·상태 머신 · 날짜 기록 · 타이머 · 모달 · 이벤트
+assets/sprites/pets/    150 스프라이트 (id-1|2|3.webp, 26색 팔레트·무손실)
+assets/sprites/props/   돌보기 소품 32종 (16×16 도트)
+assets/sprites/thumbs/  도감용 썸네일 50
 assets/sprites/ui/      픽셀 아이콘 (코인·왕관·리본·반짝이 포함)
 assets/img/hab-*.webp   서식지 배경 6종 (400×300 픽셀아트)
 assets/fonts/           Galmuri11 (한글 완전판, OFL)
